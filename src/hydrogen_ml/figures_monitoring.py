@@ -462,7 +462,7 @@ def _unseen_scores(ax, u: dict, ylim: tuple):
     ms = u.get("ms", 2.0)
     ax.plot(fr["time_h"], np.clip(fr["ratio"], lo, None), "o", ms=ms, mew=0.5, mfc="white", color="0.4", zorder=3)
     ax.plot(rc["time_h"], np.clip(rc["ratio"], lo, None), "s", ms=ms * 0.9, mew=0, color="k", zorder=4)
-    ax.axhline(1.0, color=style.COLORS["blue"], lw=0.8, zorder=2)  # same threshold line as in B4a
+    ax.axhline(1.0, color=style.COLORS["blue"], lw=0.8, zorder=2)
     ax.set_yscale("log")
     ax.set_ylim(lo / 1.6, ymax * 8)  # scores at or below the floor are drawn on it, clear of the axis line
     ax.set_yticks([v for v in 10.0 ** np.arange(-3, 5) if lo <= v <= ymax])
