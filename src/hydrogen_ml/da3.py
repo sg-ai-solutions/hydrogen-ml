@@ -14,7 +14,8 @@ Files (data/raw/DA3-oc20):
   are read in memory, member by member; nothing is extracted to disk.
 - `oc20_data_mapping.pkl`: dict system id -> bulk_id, ads_id, bulk_mpid, bulk_symbols, ads_symbols,
   miller_index, shift, top, adsorption_site, class (0 intermetallic, 1 metalloid, 2 non-metal, 3 halide),
-  anomaly (0 none, 1 adsorbate desorbed, 2 adsorbate dissociated, 3 surface changed, 4 wrong CHCOH placement) and
+  anomaly (0 none, 1 adsorbate dissociated, 2 adsorbate desorbed, 3 surface changed, 4 wrong CHCOH placement; codes
+  of the fairchem documentation, "OC20 mappings") and
   split (train, val_is, val_oos_ads, val_oos_bulk, val_oos_ads_bulk and the five test splits).
 - `mapping_adslab_slab.pkl`: dict adsorbate+slab system id -> clean slab id.
 Both pickles are read with `hydrogen_ml.safe_pickle.safe_load` (plain data only).
@@ -40,7 +41,7 @@ ADS_SYMBOL = {1: "*H", 74: "*NH", 77: "*N"}
 MEMBER = re.compile(r"^(\d+)/(\d+)/(random\d+)\.extxyz\.xz$")
 MAX_MEMBER_BYTES = 50_000_000  # refuse any compressed member larger than this (our pick; real ones are ~0.1 MB)
 CLASS_NAMES = {0: "intermetallic", 1: "metalloid", 2: "non-metal", 3: "halide"}
-ANOMALY_NAMES = {0: "none", 1: "adsorbate desorbed", 2: "adsorbate dissociated", 3: "surface changed",
+ANOMALY_NAMES = {0: "none", 1: "adsorbate dissociated", 2: "adsorbate desorbed", 3: "surface changed",
                  4: "wrong CHCOH placement"}
 
 

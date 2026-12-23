@@ -114,3 +114,31 @@ def test_combined_detector_is_the_or_of_its_parts():
 def test_kde_limit_is_near_the_empirical_quantile():
     x = np.random.default_rng(1).chisquare(2, 5000)
     assert D.kde_limit(x, 0.95) == pytest.approx(np.quantile(x, 0.95), rel=0.08)
+
+
+def test_wilson_interval_known_values():
+    lo, hi = D.wilson_interval(11, 13)
+    assert lo == pytest.approx(0.578, abs=0.001) and hi == pytest.approx(0.957, abs=0.001)
+    assert D.wilson_interval(0, 10)[0] == pytest.approx(0.0, abs=1e-9)
+
+
+def _chance_case(alarm_share, seed=0):
+    rng = np.random.default_rng(seed)
+    t = np.arange(0.0, 10000.0, 2.0)
+    ev = pd.DataFrame({"event_id": [0, 1], "type": "x", "unplanned": True, "time_h": [2000.0, 6000.0],
+                       "win_a": [1999.0, 5999.0], "win_b": [2049.0, 6049.0]})
+    lab = np.full(len(t), -1)
+    for i, e in ev.iterrows():
+        lab[(t >= e["win_a"]) & (t <= e["win_b"])] = i
+    score = (rng.random(len(t)) < alarm_share).astype(float)
+    return pd.DataFrame({"time_h": t, "event_id": lab, "score": score, "thr_0.99": 0.5}), ev
+
+
+def test_chance_detections_follow_the_false_alarm_rate():
+    none, _ev = _chance_case(0.0)
+    assert D.chance_detections(none, _ev, 0.99)["mean_hits"] == 0.0
+    every, _ev = _chance_case(1.0)
+    c = D.chance_detections(every, _ev, 0.99)
+    assert c["n_events"] == 2 and c["mean_hits"] == 2.0 and c["p_at_least"](2) == 1.0
+    some, _ev = _chance_case(0.01)  # 25 rows per window, 1 % alarms: a window is hit with p = 1 - 0.99^25 = 0.22
+    assert D.chance_detections(some, _ev, 0.99)["mean_hits"] == pytest.approx(2 * 0.22, abs=0.15)

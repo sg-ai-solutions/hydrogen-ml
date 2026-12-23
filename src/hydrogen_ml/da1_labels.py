@@ -204,3 +204,28 @@ def window_counts(best: pd.DataFrame, peak: float, half: float = WINDOW_HALF, co
     return {"surfaces": len(b), "in_window": int(w.sum()), "share": float(w.mean()),
             "in_window_no_precious": int((w & cheap).sum()),
             "by_stype": b[w].stype.value_counts().to_dict()}
+
+
+# --- error by the way the label was made (after the benchmark) -----------------------------------------------------
+LABEL_GROUPS = ("all", "label replaced", "label not replaced", "no hollow site", "hollow site stored", "clean label")
+
+
+def label_group_masks(flags: pd.DataFrame, surfaces, ads: str = "N") -> dict:
+    """Boolean masks over `surfaces` (names): label replaced = the lowest site was dropped because its slab moved and
+    the lowest site left took its place; no hollow site = no hollow site is stored for this surface and adsorbate;
+    clean label = neither. flags: lowest_sites_flags (columns ads, surface, flagged, E_min_kept, has_hollow)."""
+    f = flags[flags.ads == ads].set_index("surface").loc[list(surfaces)]
+    replaced = (f.flagged.astype(bool) & f.E_min_kept.notna()).to_numpy()
+    no_hollow = ~f.has_hollow.astype(bool).to_numpy()
+    return {"all": np.ones(len(f), bool), "label replaced": replaced, "label not replaced": ~replaced,
+            "no hollow site": no_hollow, "hollow site stored": ~no_hollow, "clean label": ~replaced & ~no_hollow}
+
+
+def error_by_label_group(pred: pd.DataFrame, flags: pd.DataFrame, ads: str = "N") -> pd.DataFrame:
+    """Error of one model (one row per surface: surface, y, yhat) for each group of labels."""
+    e = np.abs(pred.yhat.to_numpy(float) - pred.y.to_numpy(float))
+    rows = []
+    for name, m in label_group_masks(flags, pred.surface, ads).items():
+        rows.append({"group": name, "n": int(m.sum()), "MAE": e[m].mean(), "median_error": np.median(e[m]),
+                     "n_over_1eV": int((e[m] > 1).sum()), "n_over_2eV": int((e[m] > 2).sum()), "max_error": e[m].max()})
+    return pd.DataFrame(rows)

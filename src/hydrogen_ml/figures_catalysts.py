@@ -178,10 +178,10 @@ def figure_volcano_window(e_n, offset: float, da1_metals: dict, peak_kcal: float
     ax_b.set_xlim(*xlim)
     ax_b.xaxis.set_major_locator(MultipleLocator(1.0))
     ax_b.xaxis.set_minor_locator(MultipleLocator(0.5))
-    ax_b.set_xlabel(r"N adsorption energy on the DA1 scale, $\mathit{E}_\mathrm{N}$ (eV)")
+    ax_b.set_xlabel(r"N adsorption energy $\mathit{E}_\mathrm{N}$ (eV, alloy-set scale)")
     ax_b.set_ylabel(f"Surfaces per {bin_width:g} eV")
     handles = [Line2D([], [], **filled_m), Line2D([], [], **open_m)]
-    leg = ax_b.legend(handles, ["DA1 pure metal", "Hansgen Table 1, converted"], loc="upper right",
+    leg = ax_b.legend(handles, ["pure metal of the alloy set", "Hansgen et al., converted"], loc="upper right",
                       bbox_to_anchor=(1.0, 0.97), handletextpad=0.3, borderaxespad=0.6, labelspacing=0.35)
     # the count text ends where the longest legend entry ends (clear of the inward ticks of the right axis)
     fig.canvas.draw()

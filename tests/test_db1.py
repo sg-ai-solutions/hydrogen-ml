@@ -100,6 +100,8 @@ def test_linear_rate_and_degradation_rates():
     rates = db1.degradation_rates(pol).set_index("interval")
     assert rates.loc["150-5000 h", "rate_uV_h"] == pytest.approx(10.0)
     assert rates.loc["150-1000 h", "stein2025_uV_h"] == 17.0
+    assert rates.loc["1000-2000 h", "stein2025_uV_h"] == 4.0  # the paper gives one rate per 1,000 h
+    assert np.isnan(rates.loc["1000-5000 h", "stein2025_uV_h"])
 
 
 def test_hold_current_takes_last_minutes():

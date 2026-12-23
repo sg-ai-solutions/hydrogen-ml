@@ -176,3 +176,16 @@ def test_fix_eps_text_renames_glyph_index_names(tmp_path, monkeypatch):
     assert style.fix_eps_text(eps) == 1
     assert style.eps_glyph_problems(eps) == []
     assert "0 0 m /zero glyphshow" in eps.read_text()
+
+
+def test_loss_breakdown_takes_the_median_of_the_right_curves():
+    t = np.arange(0.0, 2000.0, 50.0)
+    c = pd.DataFrame({"time_h": t, "technique": 3, "cycle": 2, "use": True, "V_3": 1.9 + t * 1e-5, "e_rev_V": 1.18,
+                      "eta_kin_3_mV": 360 + t * 1e-3, "eta_ohm_3_mV": 350.0, "eta_rest_3_mV": 10.0,
+                      "tafel_mV_dec": 60.0, "HFR_3_mohm_cm2": 117.0})
+    other = c.assign(technique=1, eta_kin_3_mV=999.0)
+    masked = c.assign(use=False, eta_kin_3_mV=-999.0)
+    b = dh.loss_breakdown(pd.concat([c, other, masked]), (500, 1500), half_window_h=100)
+    assert b["n_curves"].tolist() == [5, 5]
+    assert b["kinetic_mV"].tolist() == pytest.approx([360.5, 361.5])
+    assert (b["ohmic_mV"] == 350.0).all()

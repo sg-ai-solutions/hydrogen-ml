@@ -1,511 +1,298 @@
-"""DB4: IEEE PHM Data Challenge 2014, two 5-cell PEM fuel-cell stacks of FCLAB.
+"""DB4: RealHyFC 10-cell PEM fuel-cell stack, 200 heavy-duty load cycles.
 
-Source: Harel F. (2021) IEEE PHM Data Challenge 2014, dataUBFC, doi 10.25666/DATAUBFC-2021-07-19, licence
-CC BY-NC-SA (key `harel_2021_phm2014data`). Data paper: Pahon et al. 2022, Data in Brief 45, 108601,
-doi 10.1016/j.dib.2022.108601 (`pahon_2022_impact`). NC licence: the data are not included in this repository; no figure or table
-row from these data without FCLAB's written consent.
+Source: Fensterle E. et al. (2026) Underlying data of the paper "Spatially Resolved Electrochemical
+Characterization of a PEM Fuel Cell Stack During Durability Testing", Zenodo, doi 10.5281/zenodo.20715542,
+licence CC BY 4.0 (key `fensterle_2026_stackdata`). Paper: Fensterle et al. 2026, Int. J. Hydrogen Energy 250,
+156060, doi 10.1016/j.ijhydene.2026.156060 (`fensterle_2026_spatially`).
 
-What the files hold (checked against the data):
-- Two 1 kW stacks, 5 cells of 100 cm2, at 70 A (0.70 A/cm2). FC1 ran quasi-stationary for 1,154 h, FC2 with
-  current ripples for 1,020 h. Ageing files log every ~30 s: time (ageing hours, characterisations not counted),
-  U1-U5, Utot, J, I, temperatures, pressures, flows and air humidity. Excel parts stop at 65,535 rows (the
-  old .xls row limit), so FC1 has 3 parts and FC2 an .xlsx and a .csv (";" separator, "," decimals).
-- Boundary and restart timestamps appear twice (15 in FC1, 19 in FC2) with different values. In FC2 a few
-  samples around each characterisation were logged with the current off (open-circuit voltage up to ~4.5 V):
-  these give the "spikes" of hourly means that papers remove. Both are dropped here (`clean_ageing`).
-- FC2 from 505.14 h (the .csv part, dated 2022 in the zip): Utot is ~55 mV below U1 + ... + U5, while before
-  505 h, and in all of FC1, Utot equals the sum of the cells to the last digit. All five cells rise after the
-  characterisation at that time (a recovery) while Utot falls, so Utot carries an offset there. This module therefore
-  uses Ucells = U1 + ... + U5 and Pcells = Ucells * I (`hourly`); `utot_minus_cells_mV` shows the step.
-- Polarisation curves (0-1 A/cm2) and EIS (20, 45, 70 A; FC1 also before the curve at 70 A) at 8 times per
-  stack. Only inventoried here. FC2_EIS70A_postpola_T035.xlsx holds its table as ";" text in one
-  column; `read_table` splits it.
-- Each characterisation is followed by a reversible recovery: the voltage jumps up by ~10-55 mV and decays over
-  tens of hours. A model fitted through it sees a false improvement, so `recovery_mask` can leave out the
-  first hours after each event (Bressel et al. 2016; Jouin et al. 2016).
+What Loadcycle_data.zip holds (checked against the data):
+- 17 csv files (";" separator, UTF-8 with BOM, 66 columns or 67) for load cycles 0 to 200: one row per second,
+  8.6 million rows, 27/01/2025 to 26/07/2025. The stack has 10 cells of 280 cm2. A cycle lasts ~12 h under load:
+  a heavy-duty profile with three short stops and one long one. The hours of this module are hours under load
+  (`OpHrs2`), as the paper defines its operating hours; `OpHrs` is a bench counter that also runs without load.
+- U6 is NOT a cell. A board that maps the current density sits between cells 5 and 6 and takes the sixth voltage
+  channel (about -0.024 V at 504 A). The ten cells are U1-U5 and U7-U11 (`CELLS`). The file's own average,
+  U.S.AveCell, leaves U6 out, as here.
+- Above 1,000 h the bench counter is written with a thousands comma ("1,000.02"), which a numeric parser rejects
+  or cuts. For 102 s on 15/05/2025 it reads 85,614 to 85,715 h instead of 1,547.5 h. `load_h` has neither problem.
+- Headers differ: cycles 51-70 have a column CalHrs in place of MIN(`U.S [V]`), cycles 134-150 have an extra one.
+- The current is set in steps. `plateaus` cuts the log at each change of set point and at each gap, leaves out the
+  first 60 s and keeps the means. The highest step, 504 A (1.8 A/cm2), is the paper's reference point for ageing.
+- The test was stopped on purpose after 200 cycles. There is no failure, so no true remaining life to score.
 
-The PHM 2014 RUL task (Wang et al. 2020 eq. 4; Zhang et al. 2024; Allal et al. 2024): FC2 is known up to 550 h;
-predict the time until losses of 3.5, 4.0, 4.5, 5.0 and 5.5 % "of the initial" value (power for Zhang and
-Allal, total voltage for Wang). Score = mean over the 5 thresholds of A_i, with Er_i = 100 (actual - predicted)
-/ actual, A_i = exp(-ln(0.5) Er_i / 5) if Er_i <= 0 (late prediction), exp(ln(0.5) Er_i / 20) if Er_i > 0.
-The deposit holds no true RUL values (Allal et al. 2024 say the same), so each paper built its own.
+The module asks (1) how well simple models forecast the mean cell voltage at 504 A, from past data only, and (2) what
+happens when a model gets the cell voltages of the same moment as inputs, as published models of the PHM 2014
+fuel-cell benchmark do (Wang et al. 2020 feed the five cell voltages of the hour whose stack voltage they predict).
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+import zipfile
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from . import db1_rul as RU
 from .paths import PROCESSED, RAW
 
-DB4_DIR = RAW / "DB4-phm2014-fclab" / "FC1_FC2_Excel" / "FC1_FC2_Excel"
+DB4_DIR = RAW / "DB4-realhyfc-stack"
 DB4_PROCESSED = PROCESSED / "DB4"
+LOAD_ZIP = "Loadcycle_data.zip"
+LOAD_URL = "https://zenodo.org/api/records/20715542/files/Loadcycle_data.zip/content"
+LOAD_MD5 = "4e61ce711970548e3452be691915f11d"
 
-STACK_DIRS = {"FC1": "FC1_Without_Ripples_Excel", "FC2": "FC2_With_Ripples_Excel"}
-AGEING_PARTS = {"FC1": ("FC1_Ageing_part1.xlsx", "FC1_Ageing_part2.xlsx", "FC1_Ageing_part3.xlsx"),
-                "FC2": ("FC2_Ageing_part1.xlsx", "FC2_Ageing_part2.csv")}
-CHAR_NOMINAL_H = {"FC1": (0, 48, 185, 348, 515, 658, 823, 991),   # landing page and file names
-                  "FC2": (0, 35, 182, 343, 515, 666, 830, 1016)}
-N_CELLS = 5
-AREA_CM2 = 100.0
-I_NOMINAL_A = 70.0
-I_TOL_A = 3.0          # samples further than 3 A from 70 A are characterisation edges (FC2 ripple stays inside)
-EVENT_WINDOW_H = 12.0  # a data event (current off, repeated timestamp) within 12 h of a nominal time
-RECOVERY_MASK_H = 24.0  # our pick; 0 and 48 h also tested
-FIT_BIN_H = 2.0  # trend models are fitted on 2-h means (our pick: halves the Kalman and particle-filter cost)
-HORIZONS_H = (24, 100, 250)  # rolling-origin forecast horizons on the ~1,000 h records
-T_PRED_H = 550.0
-THRESHOLDS_PCT = (3.5, 4.0, 4.5, 5.0, 5.5)
+CELLS = ("U1", "U2", "U3", "U4", "U5", "U7", "U8", "U9", "U10", "U11")
+BOARD = "U6"  # current-density board between cells 5 and 6, not a cell
+AREA_CM2 = 280.0
+SET_REF_A = 504.0  # 1.8 A/cm2
+SETTLE_S = 60  # rows left out after each change of set point
+GAP_S = 5.0  # a longer step between two rows ends a plateau
+TOL_A = 2.0  # measured current within 2 A of the set point
+BIN_H = 12.0  # one point per 12 h under load, about one cycle
+BASE_POINTS = 5  # voltage loss counted from the mean of the first 5 points
+ORIGIN_STEP_H = 100.0
+HORIZONS_H = (100, 250, 500)
+SPLIT_H = 1000.0
 
-# Wang et al. 2020 (J. Power Sources 448, 227591), Table 4 (FC2, thresholds on total voltage) and Table 5
-WANG_ACTUAL_RUL_H = (21.4442, 194.1917, 209.7127, 384.3280, 386.7023)
-WANG_PREDICTED_RUL_H = {"PF": (62.0146, 194.0457, 209.0492, 381.5899, 389.0192),
-                        "LSTM": (31.0495, 193.6087, 209.7391, 384.6244, 396.7766),
-                        "RF": (21.1680, 195.4130, 220.0520, 372.1420, 385.4316),
-                        "S-LSTM": (21.3727, 192.0786, 209.3473, 374.2352, 387.8917)}
-WANG_SCORES = {"PF": 0.7765, "LSTM": 0.7352, "RF": 0.8525, "S-LSTM": 0.9633}
-# Wang et al. 2020, Table 3: FC1, prediction from start points 651, 751, 851 h (MAPE in %, RMSE in V)
-WANG_FC1_TABLE3 = {"RF": {"mape_pct": (0.3644, 0.3290, 0.0314), "rmse_V": (0.0157, 0.0140, 0.0015)},
-                   "S-LSTM": {"mape_pct": (0.0944, 0.0836, 0.0633), "rmse_V": (0.0047, 0.0039, 0.0036)}}
-WANG_FC1_STARTS_H = (651, 751, 851)
-# Zhang et al. 2024 (Int. J. Hydrogen Energy 89, 634-647), Table 5: FC2 estimated RUL and Er (%) at 550 h
-ZHANG_FC2_EST_H = (371, 346, 334, 369, 331)
-ZHANG_FC2_ER_PCT = (20.8955, 26.2260, 28.7846, 21.3220, 29.4243)
-
-CELL_COLS = ("U1", "U2", "U3", "U4", "U5")
-OPERATING_COLS = ("TinH2", "ToutH2", "TinAIR", "ToutAIR", "TinWAT", "ToutWAT", "PinAIR", "PoutAIR", "PoutH2",
-                  "PinH2", "DinH2", "DoutH2", "DinAIR", "DoutAIR", "DWAT", "HrAIRFC")
-_NAME_FIX = {"Ustack": "Utot"}
+# file header -> short name; the operating signals are the ones a plant could log
+COLUMNS = {
+    "DateTime": "time", "OpHrs [h]": "bench_h", "OpHrs2 [h]": "load_h", "I.S.set [A]": "set_A", "I.S.act [A]": "I_A",
+    "U.S.AveCell [V]": "U_file_mean", **{f"U{i} [V]": f"U{i}" for i in range(1, 12)},
+    "Stoic.S.A [-]": "stoich_a", "Stoic.S.C [-]": "stoich_c", "RH.Si.A  [%]": "rh_a", "RH.Si.C [%]": "rh_c",
+    "p.Si.A [kPag]": "p_in_a", "p.So.A [kPag]": "p_out_a", "p.Si.C [kPag]": "p_in_c", "p.So.C [kPag]": "p_out_c",
+    "T.Si.A [°C]": "T_in_a", "T.So.A [°C]": "T_out_a", "T.Si.C [°C]": "T_in_c", "T.So.C [°C]": "T_out_c",
+    "T.Si.CL [°C]": "T_in_cool", "T.So.CL [°C]": "T_out_cool", "F.Si.H.A [nl/min]": "flow_h2",
+    "F.Si.Air.C [nl/min]": "flow_air", "F.Si.CL [l/min]": "flow_cool",
+}
+OPERATING = tuple(COLUMNS.values())[17:]
+DOUBLES = ("bench_h", "load_h")
 
 
-# --- reading ---------------------------------------------------------------------------------------
+# --- reading ----------------------------------------------------------------------------------------------
 
-def _short(col) -> str:
-    c = str(col).replace("\ufeff", "").replace("ï»¿", "").strip()
-    c = c.split(" (")[0].strip()
-    return _NAME_FIX.get(c, c)
-
-
-def read_table(path: Path | str) -> pd.DataFrame:
-    """One ageing, polarisation or EIS file (.xlsx first sheet, or .csv with ';' and decimal ',')."""
-    path = Path(path)
-    if path.suffix.lower() == ".csv":
-        df = pd.read_csv(path, sep=";", decimal=",", encoding="utf-8-sig")
-    else:
-        import openpyxl
-
-        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        try:
-            it = wb.worksheets[0].iter_rows(values_only=True)
-            head = next(it)
-            rows = [r for r in it if r and r[0] is not None]
-        finally:
-            wb.close()
-        df = pd.DataFrame(rows, columns=head)
-        if df.shape[1] == 1 and ";" in str(head[0]):  # FC2_EIS70A_postpola_T035.xlsx: csv text in one column
-            cols = str(head[0]).split(";")
-            vals = [str(v).replace(",", ".").split(";") for v in df.iloc[:, 0]]
-            df = pd.DataFrame(vals, columns=cols)
-    df.columns = [_short(c) for c in df.columns]
-    if "fREQUENCY/hZ" in df.columns:
-        df = df.rename(columns={"fREQUENCY/hZ": "freq_Hz", "r/oHM": "re_ohm", "i/oHM": "im_ohm"})
-    return df.apply(pd.to_numeric, errors="coerce")
+def md5(path: Path | str, block: int = 1 << 22) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        while chunk := f.read(block):
+            h.update(chunk)
+    return h.hexdigest()
 
 
-def list_files(root: Path | None = None) -> pd.DataFrame:
-    """Every data file with stack, kind (ageing / pola / eis), current, pre/post and nominal time."""
-    root = Path(root or DB4_DIR)
+def list_files(zip_path: Path | None = None) -> pd.DataFrame:
+    """The csv files of the archive in cycle order: name, first and last cycle, bytes unpacked."""
     rows = []
-    for stack, sub in STACK_DIRS.items():
-        for p in sorted((root / sub).iterdir()):
-            if p.suffix.lower() not in (".xlsx", ".csv"):
-                continue
-            n = p.stem
-            m = re.match(r"FC\d_EIS(\d+)A_(pre|post)pola_T(\d+)$", n)
-            mp = re.match(r"FC\d_Pola_T(\d+)$", n)
+    with zipfile.ZipFile(zip_path or DB4_DIR / LOAD_ZIP) as z:
+        for i in z.infolist():
+            m = re.search(r"_(\d+)-(\d+)\.csv$", i.filename)
             if m:
-                kind, cur, when, t = "eis", int(m.group(1)), m.group(2), int(m.group(3))
-            elif mp:
-                kind, cur, when, t = "pola", np.nan, "", int(mp.group(1))
-            elif "Ageing" in n:
-                kind, cur, when, t = "ageing", np.nan, "", np.nan
-            else:
-                kind, cur, when, t = "other", np.nan, "", np.nan
-            rows.append({"stack": stack, "file": p.name, "kind": kind, "current_A": cur, "eis_when": when,
-                         "t_label_h": t, "bytes": p.stat().st_size})
-    return pd.DataFrame(rows)
+                rows.append({"file": i.filename, "cycle_first": int(m[1]), "cycle_last": int(m[2]), "bytes": i.file_size})
+    return pd.DataFrame(rows).sort_values("cycle_first").reset_index(drop=True)
 
 
-def read_ageing(stack: str, root: Path | None = None) -> pd.DataFrame:
-    """All ageing parts of one stack, as logged (repeated timestamps kept), with a `part` column."""
-    root = Path(root or DB4_DIR)
+def read_header(zip_path: Path, name: str) -> list[str]:
+    """Column names of one csv of the archive, as written."""
+    with zipfile.ZipFile(zip_path) as z, z.open(name) as f:
+        return f.readline().decode("utf-8-sig").rstrip("\r\n").split(";")
+
+
+def read_file(zip_path: Path, name: str) -> pd.DataFrame:
+    """One csv straight from the archive, short names, thousands commas removed, columns it lacks as NaN.
+
+    Everything is read as text first: a numeric reader would stop at "1,000.02".
+    """
+    import pyarrow as pa
+    import pyarrow.csv as pc
+
+    conv = pc.ConvertOptions(include_columns=list(COLUMNS), include_missing_columns=True,
+                             column_types={c: pa.string() for c in COLUMNS})
     parts = []
-    for k, name in enumerate(AGEING_PARTS[stack], start=1):
-        d = read_table(root / STACK_DIRS[stack] / name)
-        d.insert(0, "part", k)
-        parts.append(d)
-    out = pd.concat(parts, ignore_index=True)
-    return out.rename(columns={"Time": "time_h"})
+    with zipfile.ZipFile(zip_path) as z, z.open(name) as f:
+        reader = pc.open_csv(pa.PythonFile(f, mode="r"), read_options=pc.ReadOptions(block_size=1 << 25),
+                             parse_options=pc.ParseOptions(delimiter=";"), convert_options=conv)
+        for batch in reader:
+            t = batch.to_pandas()
+            d = {"time": pd.to_datetime(t["DateTime"], errors="coerce")}
+            for long, short in COLUMNS.items():
+                if short != "time":
+                    x = pd.to_numeric(t[long].str.replace(",", "", regex=False), errors="coerce")
+                    d[short] = x.astype("float64" if short in DOUBLES else "float32")
+            parts.append(pd.DataFrame(d))
+    return pd.concat(parts, ignore_index=True)
 
 
-def clean_ageing(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """Drop current-off samples (|I - 70 A| > 3 A), then repeated timestamps (first kept); sort by time."""
-    off = (raw["I"] - I_NOMINAL_A).abs() > I_TOL_A
-    d = raw[~off]
-    dup = d.duplicated("time_h", keep="first")
-    d = d[~dup].sort_values("time_h", kind="stable").reset_index(drop=True)
-    report = {"rows_raw": int(len(raw)), "rows_current_off": int(off.sum()),
-              "rows_repeated_time": int(dup.sum()), "rows_clean": int(len(d)),
-              "repeated_times_raw": int(raw.duplicated("time_h").sum())}
-    return d, report
+def inventory_row(d: pd.DataFrame) -> dict:
+    """What one file holds: rows, dates, hours, gaps, time under load, repeated times, false counter values."""
+    dt = d["time"].diff().dt.total_seconds().to_numpy()[1:]
+    on = d["I_A"].to_numpy() > 1.0
+    m = (d["set_A"].round() == SET_REF_A) & ((d["I_A"] - SET_REF_A).abs() < TOL_A)
+    return {
+        "rows": len(d), "start": d["time"].iloc[0], "end": d["time"].iloc[-1], "median_step_s": float(np.median(dt)),
+        "steps_not_after": int((dt <= 0).sum()), "gaps_over_60s": int((dt > 60).sum()),
+        "gap_h": float(dt[dt > 60].sum() / 3600), "recorded_h": float(dt[dt <= 60].sum() / 3600),
+        "current_on_h": float(dt[(dt <= 60) & on[1:]].sum() / 3600), "load_h_first": d["load_h"].min(),
+        "load_h_last": d["load_h"].max(), "bench_h_max": d["bench_h"].max(),
+        "bench_h_false": int((d["bench_h"] > d["bench_h"].median() + 1000).sum()),
+        "current_missing": int(d["I_A"].isna().sum()), "rows_at_504A": int(m.sum()),
+        "board_mV_at_504A": float(d.loc[m, BOARD].mean() * 1000) if m.any() else np.nan,
+    }
 
 
-def data_events(raw: pd.DataFrame) -> pd.DataFrame:
-    """Times where the log shows an interruption: start of a current-off run, or a repeated timestamp."""
-    t = raw["time_h"].to_numpy(float)
-    off = ((raw["I"] - I_NOMINAL_A).abs() > I_TOL_A).to_numpy()
-    starts = [t[i] for i in range(len(t)) if off[i] and (i == 0 or not off[i - 1])]
-    rep = np.unique(t[raw.duplicated("time_h", keep=False).to_numpy()])
-    ev = [{"time_h": float(x), "kind": "current off"} for x in starts]
-    ev += [{"time_h": float(x), "kind": "repeated timestamp"} for x in rep]
-    ev = pd.DataFrame(ev, columns=["time_h", "kind"]).sort_values("time_h").reset_index(drop=True)
-    return ev
+# --- constant-current plateaus ------------------------------------------------------------------------------
+
+def plateaus(d: pd.DataFrame, settle_s: int = SETTLE_S, tol_A: float = TOL_A, gap_s: float = GAP_S) -> pd.DataFrame:
+    """One row per stretch at a constant set point above 1 A: means after the first settle_s rows (1 Hz)."""
+    new = (d["set_A"].diff().abs() > 1.0) | (d["time"].diff().dt.total_seconds() > gap_s)
+    seg = new.cumsum()
+    k = d.groupby(seg).cumcount()
+    keep = (k >= settle_s) & (d["set_A"] > 1.0) & ((d["I_A"] - d["set_A"]).abs() < tol_A)
+    g = d[keep].assign(seg=seg[keep])
+    out = g.groupby("seg").mean(numeric_only=True)
+    out.insert(0, "time", g.groupby("seg")["time"].min())
+    out.insert(1, "n", g.groupby("seg").size())
+    out["set_A"] = out["set_A"].round()
+    return out.reset_index(drop=True)
 
 
-def characterisation_events(raw: pd.DataFrame, stack: str, window_h: float = EVENT_WINDOW_H) -> pd.DataFrame:
-    """Map each nominal characterisation time (> 0) to the nearest data event within window_h hours."""
-    ev = data_events(raw)
-    rows = []
-    for c in CHAR_NOMINAL_H[stack][1:]:
-        cand = ev[(ev["time_h"] - c).abs() <= window_h]
-        if cand.empty:
-            rows.append({"nominal_h": c, "event_h": np.nan, "kind": "", "shift_h": np.nan})
-            continue
-        j = (cand["time_h"] - c).abs().idxmin()
-        rows.append({"nominal_h": c, "event_h": float(cand.at[j, "time_h"]), "kind": cand.at[j, "kind"],
-                     "shift_h": float(cand.at[j, "time_h"] - c)})
-    return pd.DataFrame(rows)
+def build_plateaus(zip_path: Path | None = None, log=print) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Read the 17 files one by one; return (plateaus of all files, inventory table)."""
+    zip_path = zip_path or DB4_DIR / LOAD_ZIP
+    files = list_files(zip_path)
+    P, inv = [], []
+    for r in files.itertuples():
+        head = read_header(zip_path, r.file)
+        d = read_file(zip_path, r.file)
+        inv.append({"cycles": f"{r.cycle_first}-{r.cycle_last}", "columns": len(head),
+                    "missing": ", ".join(c for c in COLUMNS if c not in head), **inventory_row(d)})
+        P.append(plateaus(d).assign(cycles=inv[-1]["cycles"]))
+        if log:
+            log(f"{r.file}: {len(d):,} rows, {len(P[-1]):,} plateaus")
+    return pd.concat(P, ignore_index=True), pd.DataFrame(inv)
 
 
-def hourly(clean: pd.DataFrame) -> pd.DataFrame:
-    """Mean of every column per ageing hour [h, h+1); time_h = h + 0.5.
+# --- health series ------------------------------------------------------------------------------------------
 
-    Added: Ucells = U1 + ... + U5 (V), P = Utot * I and Pcells = Ucells * I (W, from hourly means).
+def health(p: pd.DataFrame, set_A: float = SET_REF_A, bin_h: float = BIN_H, min_n: int = 1) -> pd.DataFrame:
+    """Mean voltages (mV) at one current step, one row per bin of load hours.
+
+    Ucell: mean of the ten cells. dv_mV: loss of Ucell from its mean over the first BASE_POINTS bins, so that ageing
+    is a rising curve, as for the electrolysers; regime 0 throughout (the models of `db1_rul` expect both).
     """
-    d = clean.drop(columns=["part"], errors="ignore")
-    g = d.assign(hour=np.floor(d["time_h"]).astype(int)).groupby("hour")
-    h = g.mean(numeric_only=True)
-    h["n"] = g.size()
-    h["time_h"] = h.index.to_numpy(float) + 0.5
-    h["Ucells"] = h[list(CELL_COLS)].sum(axis=1)
-    h["P"] = h["Utot"] * h["I"]
-    h["Pcells"] = h["Ucells"] * h["I"]
-    return h.reset_index()
+    s = p[(p["set_A"] == set_A) & (p["n"] >= min_n)].copy()
+    s[list(CELLS) + [BOARD]] *= 1000.0
+    h = s.groupby(np.floor(s["load_h"] / bin_h)).mean(numeric_only=True)
+    h = h.rename(columns={"load_h": "time_h"}).reset_index(drop=True)
+    h["Ucell"] = h[list(CELLS)].mean(axis=1)
+    h["dv_mV"] = h["Ucell"].iloc[:BASE_POINTS].mean() - h["Ucell"]
+    h["regime"] = 0
+    return h
 
 
-def recovery_mask(time_h, events_h, after_h: float = RECOVERY_MASK_H) -> np.ndarray:
-    """True where a point lies in [event, event + after_h) of any characterisation event."""
-    t = np.asarray(time_h, float)
-    m = np.zeros(len(t), bool)
-    if after_h <= 0:
-        return m
-    for e in np.asarray(events_h, float):
-        if np.isfinite(e):
-            m |= (t >= e) & (t < e + after_h)
-    return m
+def slope_uV_h(h: pd.DataFrame, t_from: float = 0.0, t_to: float = np.inf, col: str = "dv_mV") -> float:
+    """Loss rate by least squares over [t_from, t_to], in uV/h."""
+    m = (h["time_h"] >= t_from) & (h["time_h"] <= t_to)
+    return float(np.polyfit(h.loc[m, "time_h"], h.loc[m, col], 1)[0] * 1000.0)
 
 
-HEALTH_KINDS = ("Pcells", "Ucells", "P", "Utot")
+# --- forecasts from past data only ----------------------------------------------------------------------------
 
-
-def utot_minus_cells_mV(h: pd.DataFrame) -> np.ndarray:
-    """Utot - (U1 + ... + U5) per hour, in mV."""
-    return (h["Utot"].to_numpy(float) - h["Ucells"].to_numpy(float)) * 1000.0
-
-
-def loss_pct(h: pd.DataFrame, kind: str = "Pcells") -> np.ndarray:
-    """Loss in % of the first hour's value of Pcells, Ucells, P or Utot."""
-    if kind not in HEALTH_KINDS:
-        raise ValueError(f"unknown kind {kind!r}")
-    x = h[kind].to_numpy(float)
-    return 100.0 * (1.0 - x / x[0])
-
-
-def loss_series(h: pd.DataFrame, kind: str = "Pcells", events_h=(), mask_h: float = RECOVERY_MASK_H,
-                bin_h: float = 1.0) -> pd.DataFrame:
-    """Loss as a rising health indicator in mV of stack voltage: loss_pct / 100 x first-hour Ucells x 1000.
-
-    For kind Ucells this is the voltage loss in mV; for a power it is the voltage loss that the same relative
-    power loss would be at constant current. Recoveries masked, optional coarser bins. Columns time_h, dv_mV,
-    regime (0), as the db1_rul models expect.
-    """
-    t = h["time_h"].to_numpy(float)
-    y = loss_pct(h, kind) / 100.0 * h["Ucells"].iloc[0] * 1000.0
-    keep = ~recovery_mask(t, events_h, mask_h) & np.isfinite(y)
-    s = pd.DataFrame({"time_h": t[keep], "dv_mV": y[keep]})
-    if bin_h > 1.0:
-        b = np.floor((s["time_h"] - 0.5) / bin_h)
-        s = s.groupby(b).mean().reset_index(drop=True)
-    s["regime"] = 0
-    return s
-
-
-def threshold_levels(h: pd.DataFrame, pct=THRESHOLDS_PCT) -> np.ndarray:
-    """Thresholds in the dv_mV unit of `loss_series` for losses of pct % of the first hour's value."""
-    return np.asarray(pct, float) / 100.0 * h["Ucells"].iloc[0] * 1000.0
-
-
-# --- RUL ground truth and the PHM 2014 score ---------------------------------------------------------------
-
-def first_crossing(t, loss_mV, thr_mV: float, after_h: float = T_PRED_H, k: int = 5) -> float:
-    """First time > after_h where the trailing median of k points reaches thr (causal); inf if never."""
-    t = np.asarray(t, float)
-    med = pd.Series(np.asarray(loss_mV, float)).rolling(k, min_periods=k).median().to_numpy()
-    hit = np.nonzero((med >= thr_mV) & (t > after_h))[0]
-    return float(t[hit[0]]) if len(hit) else np.inf
-
-
-def permanent_crossing(t, loss_mV, thr_mV: float, k: int = 5) -> float:
-    """Time after which the trailing median never falls back below thr; inf if it ends below."""
-    t = np.asarray(t, float)
-    med = pd.Series(np.asarray(loss_mV, float)).rolling(k, min_periods=k).median().to_numpy()
-    below = ~(med >= thr_mV)
-    idx = np.nonzero(below)[0]
-    last = idx[-1] if len(idx) else -1
-    return float(t[last + 1]) if last + 1 < len(t) else np.inf
-
-
-def phm_accuracy(actual_rul, predicted_rul) -> pd.DataFrame:
-    """Er (%) and A per threshold. A predicted RUL of inf (never reached) gives A = 0."""
-    a = np.asarray(actual_rul, float)
-    p = np.asarray(predicted_rul, float)
-    er = 100.0 * (a - p) / a
-    with np.errstate(over="ignore", invalid="ignore"):  # np.where evaluates both branches
-        acc = np.where(er <= 0, np.exp(-np.log(0.5) * er / 5.0), np.exp(np.log(0.5) * er / 20.0))
-    acc = np.where(np.isfinite(er), acc, 0.0)
-    return pd.DataFrame({"actual_rul_h": a, "predicted_rul_h": p, "er_pct": er, "accuracy": acc})
-
-
-def phm_score(actual_rul, predicted_rul) -> float:
-    """PHM 2014 final score: mean of the accuracies over the thresholds."""
-    return float(phm_accuracy(actual_rul, predicted_rul)["accuracy"].mean())
-
-
-def predicted_rul(model, t_tr, y_tr, t0: float, thr_mV, grid_h: float = 1.0, max_h: float = 3000.0) -> np.ndarray:
-    """Fit on (t_tr, y_tr) and return, per threshold, the first grid time from t0 where the median reaches it.
-
-    0 if the forecast median at t0 is already at the threshold; inf if it is not reached within max_h.
-    """
-    model.fit(t_tr, y_tr)
-    tg = t0 + np.arange(0.0, max_h + grid_h, grid_h)
-    med = model.predict(tg)[:, 3]
-    out = []
-    for thr in np.atleast_1d(thr_mV):
-        hit = np.nonzero(med >= thr)[0]
-        out.append(float(tg[hit[0]] - t0) if len(hit) else np.inf)
-    return np.array(out)
-
-
-class FC1Template:
-    """FC1's loss curve as the shape of FC2's: y2(t) = c + y1(a t), a and c fitted on FC2's past.
-
-    The 'FC1 -> FC2' link of the challenge: FC1 is fully known, FC2 is the same stack design under ripple.
-    a is found on a grid (0.5-4), c by least squares. Past the end of FC1 (a t > FC1's last hour) the curve
-    continues with FC1's slope over its last 200 h. Interval from the residual SD (Gaussian).
-    """
-    name = "FC1 shape, time-scaled"
+class LogLaw:
+    """dv = a + b ln(t), least squares on the past; t-distribution interval. Two parameters, like the line."""
+    name = "log law"
     extrapolates = True
 
-    def __init__(self, t1, y1, grid=np.linspace(0.5, 4.0, 351), smooth_h: int = 25):
-        t1, y1 = np.asarray(t1, float), np.asarray(y1, float)
-        self.t1 = t1
-        self.y1 = pd.Series(y1).rolling(smooth_h, center=True, min_periods=1).median().to_numpy()
-        m = t1 >= t1[-1] - 200.0
-        self.tail_slope = np.polyfit(t1[m], self.y1[m], 1)[0]
-        self.grid = grid
-
-    def _curve(self, tt, a):
-        u = a * np.asarray(tt, float)
-        base = np.interp(u, self.t1, self.y1)
-        past = u > self.t1[-1]
-        return np.where(past, self.y1[-1] + self.tail_slope * (u - self.t1[-1]), base)
-
     def fit(self, t, y):
-        t, y = np.asarray(t, float), np.asarray(y, float)
-        best = (np.inf, 1.0, 0.0)
-        for a in self.grid:
-            f = self._curve(t, a)
-            c = float(np.mean(y - f))
-            sse = float(np.sum((y - f - c) ** 2))
-            if sse < best[0]:
-                best = (sse, a, c)
-        self.sse, self.a, self.c = best
-        self.sd = float(np.sqrt(self.sse / max(1, len(t) - 2)))
+        X = np.column_stack([np.ones(len(t)), np.log(np.asarray(t, float))])
+        self.beta, *_ = np.linalg.lstsq(X, np.asarray(y, float), rcond=None)
+        res = y - X @ self.beta
+        self.dof = max(1, len(t) - 2)
+        self.s = float(np.sqrt(res @ res / self.dof))
+        self.xtx_inv = np.linalg.inv(X.T @ X)
         return self
 
     def predict(self, t_future):
-        from .db1_rul import _gauss_q
-
         tf = np.atleast_1d(np.asarray(t_future, float))
-        return _gauss_q(self.c + self._curve(tf, self.a), np.full(len(tf), self.sd))
+        X = np.column_stack([np.ones(len(tf)), np.log(tf)])
+        sd = self.s * np.sqrt(1 + np.einsum("ij,jk,ik->i", X, self.xtx_inv, X))
+        return RU._t_q(X @ self.beta, sd, self.dof)
 
 
-# --- right vs wrong evaluation on DB4 ----------------------------------------------------------------------
-
-def _feats(t, y, i):
-    lev = y[max(0, i - 2): i + 1].mean()
-    out = [lev]
-    for w in (50.0, 150.0):
-        m = (t >= t[i] - w) & (np.arange(len(t)) <= i)
-        out.append(np.polyfit(t[m], y[m], 1)[0] * 1000.0 if m.sum() >= 3 else np.nan)
-    j = np.searchsorted(t, t[i] - 20.0)
-    out.append(lev - y[j] if j < i else np.nan)
-    return out
+def forecast_models() -> list:
+    return [RU.Persistence(), RU.LinearTrend(), RU.LinearTrend(500.0), LogLaw(), RU.KalmanTrend()]
 
 
-def wrong_vs_right(h: pd.DataFrame, kind: str = "Ucells", split_h: float = T_PRED_H, horizon_h: float = 100.0,
-                   seed: int = 0) -> pd.DataFrame:
-    """Same gradient-boosting model on the hourly loss of one stack, one wrong choice at a time.
+def rolling(h: pd.DataFrame, step_h: float = ORIGIN_STEP_H, min_train_h: float = 400.0, horizons=HORIZONS_H) -> pd.DataFrame:
+    """Forecasts of dv_mV from origins every step_h hours; each model sees only the points before its origin."""
+    org = RU.origins(h, step_h=step_h, min_train_h=min_train_h)
+    return RU.rolling_forecasts(h, forecast_models(), org, horizons=horizons)
 
-    Right: chronological split at split_h (train targets observed before split_h, test origins after it), causal
-    features (level, slopes over 50 and 150 h, change over 20 h), no time input, 100 h horizon, the model predicts
-    the change from the current level. Wrong rows: random 5-fold split; time as an input; centred 25 h median
-    before the split; one step (next hour); the 5 cell voltages of the target hour as inputs (their sum is the
-    target: the leak of papers that feed all logged variables), with the boosting model and with a linear model
-    (trees cannot extrapolate below the training range, so the leak shows fully only in the linear one); the
-    operating variables of the target hour; all wrong together. Scores on the level: MAE (mV), MAPE of the health
-    value (%; the stack voltage for Ucells), R2; persistence beside. No recovery mask: every hour is a target.
-    """
-    from sklearn.ensemble import HistGradientBoostingRegressor
-    from sklearn.impute import SimpleImputer
-    from sklearn.linear_model import Ridge
-    from sklearn.metrics import mean_absolute_error, r2_score
-    from sklearn.model_selection import KFold
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
 
-    t = h["time_h"].to_numpy(float)
-    y_raw = loss_series(h, kind, mask_h=0.0)["dv_mV"].to_numpy(float)
-    v0 = float(h["Ucells"].iloc[0])
-    cells = h[list(CELL_COLS)].to_numpy(float)
-    ops = h[list(OPERATING_COLS)].to_numpy(float)
-
-    def dataset(step, centred, with_time, extra):
-        y = pd.Series(y_raw).rolling(25, center=True, min_periods=1).median().to_numpy() if centred else y_raw
-        X, z, ti, pers = [], [], [], []
-        for i in range(len(t)):
-            j = i + 1 if step else int(np.searchsorted(t, t[i] + horizon_h))
-            if j >= len(t) or (not step and abs(t[j] - (t[i] + horizon_h)) > 0.6):
-                continue
-            f = _feats(t, y, i)
-            if with_time:
-                f.append(t[i])
-            if extra == "cells":
-                f.extend(cells[j])
-            elif extra == "ops":
-                f.extend(ops[j])
-            X.append(f)
-            z.append(y[j])
-            ti.append(t[i])
-            pers.append(f[0])
-        return np.array(X), np.array(z), np.array(ti), np.array(pers)
-
-    settings = [
-        ("right: chronological, causal, no time, 100 h", dict(step=False, centred=False, with_time=False, extra=None, split="chrono")),
-        ("random split instead of chronological", dict(step=False, centred=False, with_time=False, extra=None, split="random")),
-        ("time as an input", dict(step=False, centred=False, with_time=True, extra=None, split="chrono")),
-        ("centred smoothing before the split", dict(step=False, centred=True, with_time=False, extra=None, split="chrono")),
-        ("one step (next hour) instead of 100 h", dict(step=True, centred=False, with_time=False, extra=None, split="chrono")),
-        ("cell voltages of the target hour as inputs", dict(step=False, centred=False, with_time=False, extra="cells", split="chrono")),
-        ("cell voltages of the target hour, linear model", dict(step=False, centred=False, with_time=False, extra="cells", split="chrono", linear=True)),
-        ("operating variables of the target hour as inputs", dict(step=False, centred=False, with_time=False, extra="ops", split="chrono")),
-        ("all wrong together", dict(step=True, centred=True, with_time=True, extra="cells", split="random")),
-    ]
+def split_errors(h: pd.DataFrame, split_h: float = SPLIT_H) -> pd.DataFrame:
+    """Models fitted on the hours before split_h, mean absolute error (mV) on all the hours after it."""
+    tr = h["time_h"] < split_h
+    t, y = h["time_h"].to_numpy(), h["dv_mV"].to_numpy()
     rows = []
-    for label, cfg in settings:
-        X, z, ti, pers = dataset(cfg["step"], cfg["centred"], cfg["with_time"], cfg["extra"])
-        h_eff = 1.0 if cfg["step"] else horizon_h
-        if cfg["split"] == "chrono":
-            folds = [(np.nonzero(ti + h_eff <= split_h)[0], np.nonzero(ti >= split_h)[0])]
-        else:
-            folds = list(KFold(5, shuffle=True, random_state=seed).split(X))
-        pred, true, base = [], [], []
-        for tr, te in folds:
-            if cfg.get("linear"):
-                m = make_pipeline(SimpleImputer(), StandardScaler(), Ridge(alpha=1e-3))
-            else:
-                m = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.05, max_depth=3, min_samples_leaf=8,
-                                                  random_state=seed)
-            m.fit(X[tr], (z - pers)[tr])
-            pred.append(m.predict(X[te]) + pers[te])
-            true.append(z[te])
-            base.append(pers[te])
-        pred, true, base = map(np.concatenate, (pred, true, base))
-        v_true = v0 - true / 1000.0
-
-        def mape(p):
-            return float(np.mean(np.abs((v0 - p / 1000.0) - v_true) / v_true) * 100.0)
-
-        rows.append({"setting": label, "n_test": len(true),
-                     "model_mae_mV": mean_absolute_error(true, pred), "model_mape_pct": mape(pred),
-                     "model_r2": r2_score(true, pred),
-                     "persistence_mae_mV": mean_absolute_error(true, base), "persistence_mape_pct": mape(base),
-                     "persistence_r2": r2_score(true, base)})
+    for m in forecast_models():
+        m.fit(t[tr], y[tr])
+        # persistence has no interval, and so returns NaN, where the past is shorter than the horizon: take its level
+        q = np.full((~tr).sum(), m.lev) if isinstance(m, RU.Persistence) else m.predict(t[~tr])[:, 3]
+        rows.append({"model": m.name, "split_h": split_h, "n_test": int((~tr).sum()),
+                     "mae_mV": float(np.abs(q - y[~tr]).mean())})
     return pd.DataFrame(rows)
 
 
-def same_hour_rul(h_train: pd.DataFrame, h_target: pd.DataFrame, cols, thr_mV, kind: str = "Pcells",
-                  t0: float = T_PRED_H) -> np.ndarray:
-    """RUL of the target stack when the variables of every future hour are model inputs (the literature's leak).
+# --- the leak: measurements of the same moment as inputs --------------------------------------------------------
 
-    A standardised linear model (ridge) learns the health value from `cols` of the same hour on h_train (FC1 and
-    the target's hours up to t0); the target's later hours are then 'predicted' from their own measured
-    variables, and the RUL is read on that series as on the truth (first causal crossing after t0).
+def same_moment(h: pd.DataFrame, split_h: float = SPLIT_H) -> pd.DataFrame:
+    """Linear models that get signals of the very hours they 'predict', trained before split_h, tested after.
+
+    Inputs: the ten cell voltages (their mean is the target); the nine other cells for each cell in turn; the
+    operating signals without any voltage. Mean absolute error in mV, beside persistence for the same target.
     """
-    from sklearn.linear_model import Ridge
+    from sklearn.linear_model import LinearRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
-    cols = list(cols)
-    m = make_pipeline(StandardScaler(), Ridge(alpha=1e-3))
-    m.fit(h_train[cols].to_numpy(float), h_train[kind].to_numpy(float))
-    t = h_target["time_h"].to_numpy(float)
-    x = h_target[kind].to_numpy(float).copy()
-    fut = t > t0
-    x[fut] = m.predict(h_target.loc[fut, cols].to_numpy(float))
-    loss = 100.0 * (1.0 - x / x[0]) / 100.0 * h_target["Ucells"].iloc[0] * 1000.0
-    return np.array([first_crossing(t, loss, thr, after_h=t0) - t0 for thr in np.atleast_1d(thr_mV)])
+    tr = (h["time_h"] < split_h).to_numpy()
+    cells = list(CELLS)
+    ops = [c for c in OPERATING if h[c].notna().all() and h.loc[tr, c].std() > 0]
+
+    def mae(cols, target):
+        m = make_pipeline(StandardScaler(), LinearRegression()).fit(h.loc[tr, cols], h.loc[tr, target])
+        return float(np.abs(m.predict(h.loc[~tr, cols]) - h.loc[~tr, target]).mean())
+
+    def persistence(target):
+        return float(np.abs(h.loc[tr, target].iloc[-3:].mean() - h.loc[~tr, target]).mean())
+
+    one_out = [mae([c for c in cells if c != k], k) for k in cells]
+    rows = [
+        {"inputs": "ten cell voltages of the same moment", "target": "mean cell voltage",
+         "mae_mV": mae(cells, "Ucell"), "persistence_mV": persistence("Ucell")},
+        {"inputs": "nine other cells of the same moment", "target": "each cell in turn (mean of 10)",
+         "mae_mV": float(np.mean(one_out)), "persistence_mV": float(np.mean([persistence(k) for k in cells]))},
+        {"inputs": f"{len(ops)} operating signals of the same moment", "target": "mean cell voltage",
+         "mae_mV": mae(ops, "Ucell"), "persistence_mV": persistence("Ucell")},
+    ]
+    return pd.DataFrame(rows)
 
 
-def literature_fc1_test(h: pd.DataFrame, start_h: float, seed: int = 0) -> pd.DataFrame:
-    """The FC1 test of Wang et al. 2020: train on hours before start_h, predict Utot of every later hour.
-
-    Inputs as in the paper: the other 24 logged variables of the same hour (cell voltages included), so this
-    is a reconstruction, not a forecast. Next to it: the same model without the cell voltages, and persistence
-    (last training hour carried forward, and previous hour). MAPE (%) and RMSE (V) as in their Table 3.
-    """
+def random_against_time(h: pd.DataFrame, test_share: float = 0.2, repeats: int = 20, seed: int = 0) -> dict:
+    """A random forest on the hour alone: error with random test points, and with the last test_share as the test."""
     from sklearn.ensemble import RandomForestRegressor
 
-    cols_all = list(CELL_COLS) + ["J", "I"] + list(OPERATING_COLS)
-    tr = h[h["time_h"] < start_h]
-    te = h[h["time_h"] >= start_h]
-    y_te = te["Utot"].to_numpy(float)
+    t, y = h[["time_h"]].to_numpy(), h["dv_mV"].to_numpy()
+    n, k = len(y), int(round(len(y) * (1 - test_share)))
+    rng = np.random.default_rng(seed)
 
-    def metrics(name, p):
-        return {"start_h": start_h, "model": name, "n_test": len(y_te),
-                "mape_pct": float(np.mean(np.abs(p - y_te) / y_te) * 100.0),
-                "rmse_V": float(np.sqrt(np.mean((p - y_te) ** 2)))}
+    def mae(tr, te, s):
+        m = RandomForestRegressor(300, random_state=s).fit(t[tr], y[tr])
+        return float(np.abs(m.predict(t[te]) - y[te]).mean())
 
-    rows = []
-    for name, cols in (("random forest, all 24 variables of the hour", cols_all),
-                       ("random forest, without the cell voltages", [c for c in cols_all if c not in CELL_COLS])):
-        m = RandomForestRegressor(300, min_samples_leaf=2, random_state=seed, n_jobs=-1)
-        m.fit(tr[cols].to_numpy(float), tr["Utot"].to_numpy(float))
-        rows.append(metrics(name, m.predict(te[cols].to_numpy(float))))
-    rows.append(metrics("persistence, last training hour", np.full(len(y_te), tr["Utot"].iloc[-1])))
-    prev = h["Utot"].shift(1)[h["time_h"] >= start_h].to_numpy(float)
-    rows.append(metrics("persistence, previous hour (one step)", prev))
-    return pd.DataFrame(rows)
+    rand = []
+    for s in range(repeats):
+        idx = rng.permutation(n)
+        rand.append(mae(idx[:k], idx[k:], s))
+    return {"random_mae_mV": float(np.mean(rand)), "random_sd_mV": float(np.std(rand)),
+            "time_mae_mV": mae(np.arange(k), np.arange(k, n), seed), "n_test": n - k, "time_split_h": float(t[k, 0])}

@@ -1,6 +1,6 @@
-"""Schematic figures for electrolyser and fuel-cell monitoring: mechanism-signal-method map and method families.
+"""Schematic figure for electrolyser and fuel-cell monitoring: which signal and which data method fit a mechanism.
 
-Drawn in matplotlib with the common style (one font, 8 pt, vector EPS), so they match the data figures.
+Drawn in matplotlib with the common style (one font, 8 pt, vector EPS), so it matches the data figures.
 Every entry is text written here from the cited papers; no data are plotted.
 """
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import style
 from .paths import FIGURES
-from .schemes import canvas, family_chart
+from .schemes import canvas
 
 # Mechanism-signal map. Columns: the signal that shows the mechanism. Entries: "K", "O", "M" = kinetic, ohmic or
 # mass-transport region of the polarisation curve; "main" = main signal in the cited studies (filled dot);
@@ -32,7 +32,7 @@ MECHANISM_GROUPS = [
         ("Membrane thinning,\nchemical attack", ["", "", "", "", "main", ""], "threshold on fluoride\nor H$_2$ in O$_2$"),
     ]),
     ("Alkaline electrolysers", [
-        ("Ni electrode oxidation by\nreverse current at shut-down", ["K", "also", "main", "main", "also", ""],
+        ("Ni electrode oxidation by\nreverse current at shut-down", ["K", "", "main", "main", "also", ""],
          "start-stop count as\ninput, EIS trend"),
     ]),
     ("PEM fuel cells", [
@@ -101,38 +101,5 @@ def figure_mechanism_signal(name: str = "mechanism_signal_method", folder: Path 
     ax.plot(41.5, yk, "o", ms=4.2, mfc="white", mec="k", mew=0.7)
     ax.text(43.2, yk, "also changes", ha="left", va="center")
     ax.text(60.5, yk, "K, O, M: kinetic, ohmic, mass-transport region", ha="left", va="center")
-    paths = style.save(fig, name, folder=folder) if save else []
-    return fig, paths
-
-
-# Method families: label, typical length of run data they are trained on (hours of record, log10),
-# bottom row first (more physics built in = higher row). Our reading of the reviews (Zio 2022; Franic 2025;
-# Allal 2026), not measurements. Franic 2025 (pp. 11-14, 19-20): most RUL studies reuse
-# the two FCLAB records of about 1,000 h, deep learning generally beats classical ML, classical ML handles
-# small good-quality data better.
-MONITORING_FAMILIES = [
-    ("Deep networks (LSTM, CNN, Transformer)", (3.3, 6.5)),
-    ("Tree ensembles on health indicators", (3.0, 5.0)),
-    ("Gaussian process regression", (2.5, 4.3)),
-    ("Hybrids and PINNs", (2.7, 4.7)),
-    ("Kalman and particle filters on a degradation law", (2.3, 4.0)),
-    ("Physics-based degradation models", (1.3, 3.3)),
-]
-# The only measured numbers of this figure: the shortest and longest records of one unit among our datasets
-# (DB3 stack 2, 147.5 h; DB1, 21,689 h). DB5 has no time column and is left out.
-MONITORING_OUR_DATA = (147.5, 21689.0)
-
-
-def figure_method_families(name: str = "method_families", folder: Path | str = FIGURES, strict: bool = True,
-                           save: bool = True):
-    """Figure (117 mm wide): monitoring and prognostics methods by run data needed and physics built in.
-
-    Same design as figure_model_families. Grey band: the record lengths of one unit in our datasets.
-    """
-    style.apply(strict=strict)
-    fig = style.figure(116.0, 66.0)
-    ax = fig.add_axes([0.045, 0.15, 0.945, 0.83])
-    family_chart(ax, MONITORING_FAMILIES, MONITORING_OUR_DATA, "DB1 to DB7\n(this work)", xlim=(0.8, 7.4),
-                 xlabel="Run data typically needed (hours of record)", right_from=5.5)
     paths = style.save(fig, name, folder=folder) if save else []
     return fig, paths

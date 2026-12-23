@@ -1,36 +1,27 @@
-"""DB5: Loughborough PEM fuel-cell system fault windows (Mao, Jackson and Dunnett).
+"""DB5: voltage responses of two PEM fuel cells in three states of health.
 
-Source: Mao L., Jackson L., Dunnett S. (2016) Data for 'fault diagnosis of practical polymer electrolyte
-membrane (PEM) fuel cell system with data-driven approaches', Loughborough University, doi
-10.17028/rd.lboro.4009959.v1, licence CC BY-NC 4.0. Paper: Mao et al. 2017, Fuel Cells 17(2) 247-258, doi
-10.1002/fuce.201600139 (key `mao_2016_faultdiagnosis`). NC licence: the data are not included in this repository; no figure or table
-row from these data without the authors' written consent.
+Source: D'Silva G. (2025) AC Voltage Response Data, University College London, Mendeley Data v1, doi
+10.17632/pn95bsbhv9.1, licence CC BY 4.0 (key `dsilva_2025_acdata`). Paper: D'Silva, Mahmood, Jervis and Zhou 2025,
+iScience 28(9), 113350, doi 10.1016/j.isci.2025.113350 (`dsilva_2025_generalized`); their code: Zenodo 16734066.
 
-What the files hold (checked against the data):
-- Two 7-Zip archives. "sensor measurement.7z": 61 old-format Excel files (.xls) named "normal state k",
-  "unknown state k" and "faulty state k" (25, 25 and 11), plus a .docx giving the 20 column names (below).
-  "diagnostic results.7z": the authors' two selected features per window and principal direction
-  (Results.xlsx) and a one-line .docx.
-- Each .xls has one sheet of 20 columns, one row per sample, no header and no time column. The paper says 1 Hz
-  and 300 samples per window, but the files hold 101 to 13,901 rows. There is no stack voltage and no error
-  indicator column: the class comes from the file name only, and the two fault types are not marked.
-- 4 normal and 7 unknown files are exact copies of other files of the same class (`find_duplicates`), so there
-  are 21 normal, 18 unknown and 11 faulty distinct windows. The authors' Results.xlsx holds 21 normal, 20 unknown
-  and 11 faulty feature columns.
-- The paper defines normal = constant load without fault, unknown = transient load without fault, faulty =
-  transient load with a fault flagged by the system (membrane drying out, hydrogen supply issue). Classes are
-  therefore tied to the load by construction (Mao et al. 2017 p. 7; the pitfall of Aubras et al. 2021).
+From the paper: two membrane electrode assemblies (MEA 1, MEA 2) of the same in-house design, 25 cm2, 60 C, both held
+at 400 mA/cm2 in every state, so the load does not give the state away. States: normal, air starvation (cathode
+stoichiometry 1.5 instead of 3.0) and drying (inlet gases at about 40 C instead of 52.5 C). In each state and MEA a
+current signal of several frequencies is applied 200 times (4 s, then 4 s of rest) and the cell voltage is logged at
+10 kHz. Files, by the authors' code: one csv per state and MEA, one response per row, 40,001 voltages, then the label.
 
-The question here is how far the load current alone goes: window features of the current only, classified with
-leave-one-window-out cross-validation, next to the paper's in-sample rates (Table 4, KPCA + SVD features:
-100 %, 80 % and 81.8 % correct for normal, unknown and faulty).
+The question is how much of a high accuracy survives a test on the other cell. The same classifiers are scored with (1) a
+random 80:20 split inside one MEA, as in most papers, (2) the last 20 % of the responses of that MEA as the test,
+because the 200 responses of a state are recorded one after the other, and (3) training on one MEA and testing on the
+other.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
-import tempfile
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -38,202 +29,186 @@ import pandas as pd
 
 from .paths import PROCESSED, RAW
 
-DB5_DIR = RAW / "DB5-fault-loughborough"
+DB5_DIR = RAW / "DB5-ucl-fault-responses"
 DB5_PROCESSED = PROCESSED / "DB5"
-SENSOR_ARCHIVE = "sensor measurement.7z"
-RESULTS_ARCHIVE = "diagnostic results.7z"
-FIGSHARE_MD5 = {"sensor measurement.7z": "750f0526ba9a7379dc5fe8c8b7ea0ff0",
-                "diagnostic results.7z": "bd45c6cf948c386633e306b42ee23973"}
+DATA_ZIP = "AC Voltage Responses.zip"
+DATA_SHA256 = "1411849e6e7dc7841e6b537eb0f80faaea694f6ff9510212dee304ef8d77ed18"
 
-# Column order from "sensor information in excel file.docx" (units from the paper's Table 1; not in the files).
-COLUMNS = (
-    "anode_out_p_1", "anode_out_p_2", "cathode_out_p_1", "cathode_out_p_2", "current", "anode_flow",
-    "anode_in_p_1", "anode_in_p_2", "cathode_air_flow", "cathode_in_p_1", "cathode_stoich", "cathode_out_T_2",
-    "cathode_in_T_2", "cathode_out_T_1", "cathode_in_T_1", "water_in_p_2", "water_in_p_1", "water_flow_2",
-    "water_flow_1", "water_in_T",
-)
-# Set by the controller from the load: the current itself, the reactant flows and the stoichiometry computed
-# from them (paper p. 3). The "not set by the load" feature set leaves these four out.
-LOAD_LINKED = ("current", "anode_flow", "cathode_air_flow", "cathode_stoich")
-CLASSES = ("normal", "unknown", "faulty")
-ZERO_A = 1.0   # current at or below 1 A counts as "stack off" (our pick; the logged current is in whole amperes)
-STEP_A = 5.0   # a sample-to-sample current change above 5 A counts as a load step (our pick)
-
-MAO_2017_N = {"normal": 25, "unknown": 25, "faulty": 11}
-# Table 4 (KPCA, SVD-selected features, averaged over 4 principal directions), in-sample; text p. 9.
-MAO_2017_TABLE4 = {"normal": 1.00, "unknown": 0.80, "faulty": 0.818}
-# Tables 2 and 3: two random feature pairs, same protocol (text p. 9).
-MAO_2017_RANDOM = ({"normal": 0.88, "unknown": 0.20, "faulty": 0.363}, {"normal": 0.84, "unknown": 0.28, "faulty": 0.545})
-
-TASKS = ("3 classes", "normal vs faulty", "faulty vs unknown", "healthy vs faulty")
+STATES = ("normal", "starvation", "drying")
+RATE_HZ = 10_000
+BLOCK = 10  # samples averaged into one: 10 kHz -> 1 kHz
+SEEDS = tuple(range(10))
+TEST_SHARE = 0.2
 
 
 # --- reading ------------------------------------------------------------------------------------------------
-def read_archive(path: Path | str) -> dict[str, bytes]:
-    """All files of a .7z archive as {name inside the archive: bytes}; extracted in a temporary folder."""
-    import py7zr
 
-    out = {}
-    with tempfile.TemporaryDirectory() as tmp, py7zr.SevenZipFile(path, mode="r") as z:
-        z.extractall(path=tmp)
-        for p in sorted(Path(tmp).rglob("*")):
-            if p.is_file() and not p.is_symlink():
-                out[p.relative_to(tmp).as_posix()] = p.read_bytes()
-    return out
+def sha256(path: Path | str, block: int = 1 << 22) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(block):
+            h.update(chunk)
+    return h.hexdigest()
 
 
-def parse_name(name: str) -> tuple[str, int] | None:
-    """'sensor measurement/faulty state 10.xls' -> ('faulty', 10); None for other files."""
-    m = re.search(r"(normal|unknown|faulty) state (\d+)\.xls$", name)
-    return (m.group(1), int(m.group(2))) if m else None
+def label_file(name: str) -> tuple[int, str] | None:
+    """(MEA, state) from a file name such as 'New_MEA_Drying_Voltage_Response.csv'; None for any other file."""
+    low = Path(name).name.lower()
+    state = next((s for s in STATES if s in low), None)
+    if state is None or not low.endswith(".csv") or low.startswith("._"):
+        return None
+    return (2 if re.search(r"new|mea[ _-]?2", low) else 1), state
 
 
-def read_windows(path: Path | str | None = None) -> dict[tuple[str, int], pd.DataFrame]:
-    """The 61 sensor windows, keyed (class, number), columns COLUMNS, in class order then number."""
-    path = Path(path) if path is not None else DB5_DIR / SENSOR_ARCHIVE
-    files = read_archive(path)
-    out = {}
-    for name, b in files.items():
-        key = parse_name(name)
-        if key is None:
-            continue
-        d = pd.read_excel(io.BytesIO(b), header=None, sheet_name=0)
-        if d.shape[1] != len(COLUMNS):
-            raise ValueError(f"{name}: {d.shape[1]} columns, expected {len(COLUMNS)}")
-        d.columns = list(COLUMNS)
-        out[key] = d.astype(float)
-    return dict(sorted(out.items(), key=lambda kv: (CLASSES.index(kv[0][0]), kv[0][1])))
-
-
-def read_authors_results(path: Path | str | None = None) -> pd.DataFrame:
-    """Results.xlsx: one row per principal direction and class with the number of feature columns (cases)."""
-    path = Path(path) if path is not None else DB5_DIR / RESULTS_ARCHIVE
-    files = read_archive(path)
-    name = next(n for n in files if n.endswith("Results.xlsx"))
-    x = pd.read_excel(io.BytesIO(files[name]), header=None, sheet_name=0)
-    lab = x[0].map(lambda v: v if isinstance(v, str) else "").tolist()
-    rows, direction = [], None
-    for i, s in enumerate(lab):
-        if "principal direction" in s:
-            direction = s.split()[0]
-        m = re.match(r"(normal|unknown|faulty) state features", s)
-        if m:
-            block = x.iloc[i + 1:i + 3].T.dropna()
-            rows.append({"direction": direction, "cls": m.group(1), "cases": len(block),
-                         "duplicate_cases": int(block.round(12).duplicated().sum())})
-    return pd.DataFrame(rows)
-
-
-# --- windows ------------------------------------------------------------------------------------------------
-def find_duplicates(windows: dict) -> list[tuple[tuple[str, int], tuple[str, int]]]:
-    """(kept, copy) pairs of windows with identical values; the lower-numbered one is kept."""
-    keys = list(windows)
-    pairs, seen = [], set()
-    for i, a in enumerate(keys):
-        if a in seen:
-            continue
-        A = windows[a].to_numpy()
-        for b in keys[i + 1:]:
-            B = windows[b].to_numpy()
-            if b not in seen and A.shape == B.shape and np.array_equal(A, B, equal_nan=True):
-                pairs.append((a, b))
-                seen.add(b)
-    return pairs
-
-
-def current_features(current) -> dict:
-    """Window features of the load current alone."""
-    i = np.asarray(current, float)
-    di = np.abs(np.diff(i)) if len(i) > 1 else np.zeros(1)
-    return {"I_mean": i.mean(), "I_std": i.std(), "I_min": i.min(), "I_max": i.max(),
-            "I_zero_share": float((i <= ZERO_A).mean()), "I_steps_per_100": 100.0 * float((di > STEP_A).sum()) / len(i),
-            "I_max_step": float(di.max())}
-
-
-def window_table(windows: dict, duplicates=None) -> pd.DataFrame:
-    """One row per window: class, number, rows, copy flag, current features, mean and SD of every sensor."""
-    copies = {b for _, b in (duplicates if duplicates is not None else find_duplicates(windows))}
+def list_files(zip_path: Path | None = None) -> pd.DataFrame:
     rows = []
-    for (cls, k), d in windows.items():
-        r = {"cls": cls, "k": k, "n_rows": len(d), "copy": (cls, k) in copies}
-        r.update(current_features(d["current"]))
-        r.update({f"{c}_mean": float(d[c].mean()) for c in COLUMNS})
-        r.update({f"{c}_sd": float(d[c].std()) for c in COLUMNS})
-        rows.append(r)
-    return pd.DataFrame(rows)
+    with zipfile.ZipFile(zip_path or DB5_DIR / DATA_ZIP) as z:
+        for i in z.infolist():
+            got = label_file(i.filename)
+            if got:
+                rows.append({"file": i.filename, "mea": got[0], "state": got[1], "bytes": i.file_size})
+    d = pd.DataFrame(rows, columns=["file", "mea", "state", "bytes"])
+    return d.sort_values(["mea", "state"], key=lambda c: c.map(STATES.index) if c.name == "state" else c).reset_index(drop=True)
 
 
-def feature_sets(table: pd.DataFrame) -> dict[str, list[str]]:
-    cur = [c for c in table.columns if c.startswith("I_")]
-    sens = [f"{c}_{s}" for s in ("mean", "sd") for c in COLUMNS if f"{c}_{s}" in table.columns]
-    nonload = [c for c in sens if not any(c.startswith(l + "_") for l in LOAD_LINKED)]
-    return {"load current only": cur, "window length only": ["n_rows"], "all 20 sensors": sens,
-            "sensors not set by the load": nonload}
+def block_mean(v: np.ndarray, block: int = BLOCK) -> np.ndarray:
+    """Means of consecutive blocks along the last axis; a remainder at the end is left out."""
+    n = v.shape[-1] // block
+    return v[..., : n * block].reshape(*v.shape[:-1], n, block).mean(axis=-1)
 
 
-# --- classification -----------------------------------------------------------------------------------------
-def make_model(name: str):
+def read_responses(zip_path: Path | None = None, block: int = BLOCK) -> tuple[np.ndarray, pd.DataFrame]:
+    """(X, table): voltages (V) averaged over blocks, one row per response; table: mea, state, order, label, first_V."""
+    zip_path = zip_path or DB5_DIR / DATA_ZIP
+    X, rows = [], []
+    with zipfile.ZipFile(zip_path) as z:
+        for f in list_files(zip_path).itertuples():
+            with z.open(f.file) as raw:
+                for k, line in enumerate(io.TextIOWrapper(raw, encoding="utf-8-sig")):
+                    if not line.strip():
+                        continue
+                    v = np.array(line.split(","), dtype=np.float64)
+                    X.append(block_mean(v[:-1], block).astype(np.float32))
+                    rows.append({"mea": f.mea, "state": f.state, "order": k, "label": v[-1], "samples": len(v) - 1,
+                                 "first_V": v[0], "mean_V": v[:-1].mean(), "sd_mV": v[:-1].std() * 1000})
+    return np.vstack(X), pd.DataFrame(rows)
+
+
+# --- inputs -----------------------------------------------------------------------------------------------------
+
+def inputs(X: np.ndarray, kind: str) -> np.ndarray:
+    """'from start': minus the first value, as the authors do. 'shape': zero mean and unit SD, so that neither the
+    level of a cell nor the size of its response is left, only the form."""
+    if kind == "from start":
+        return X - X[:, :1]
+    if kind == "shape":
+        c = X - X.mean(axis=1, keepdims=True)
+        return c / c.std(axis=1, keepdims=True)
+    raise ValueError(f"unknown inputs {kind!r}")
+
+
+INPUTS = ("from start", "shape")
+
+
+def models(seed: int = 0) -> dict:
+    """The authors' two support vector machines (default settings) and a random forest."""
     from sklearn.ensemble import RandomForestClassifier
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.tree import DecisionTreeClassifier
+    from sklearn.svm import SVC
 
-    if name == "one threshold":
-        return DecisionTreeClassifier(max_depth=1, random_state=0)
-    if name == "logistic regression":
-        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=5000))
-    if name == "random forest":
-        return RandomForestClassifier(n_estimators=300, random_state=0)
-    raise ValueError(name)
+    return {"linear SVM": SVC(kernel="linear"), "RBF SVM": SVC(kernel="rbf"),
+            "random forest": RandomForestClassifier(300, max_features="sqrt", random_state=seed, n_jobs=-1)}
 
 
-MODELS = ("one threshold", "logistic regression", "random forest")
+# --- splits -------------------------------------------------------------------------------------------------------
+
+def random_split(T: pd.DataFrame, mea: int, seed: int, test_share: float = TEST_SHARE) -> tuple[np.ndarray, np.ndarray]:
+    """Random test_share of the responses of each state of one MEA."""
+    rng = np.random.default_rng(seed)
+    te = []
+    for s in STATES:
+        idx = np.nonzero(((T["mea"] == mea) & (T["state"] == s)).to_numpy())[0]
+        te.append(rng.permutation(idx)[: int(round(len(idx) * test_share))])
+    te = np.sort(np.concatenate(te))
+    return np.setdiff1d(np.nonzero((T["mea"] == mea).to_numpy())[0], te), te
 
 
-def task_labels(cls, task: str) -> tuple[np.ndarray, np.ndarray]:
-    """(mask of windows in the task, label per kept window). Unknown counts as healthy, as in the paper."""
-    cls = np.asarray(cls, dtype=object)
-    if task == "3 classes":
-        return np.ones(len(cls), bool), cls
-    if task == "normal vs faulty":
-        m = np.isin(cls, ["normal", "faulty"])
-        return m, cls[m]
-    if task == "faulty vs unknown":
-        m = np.isin(cls, ["unknown", "faulty"])
-        return m, cls[m]
-    if task == "healthy vs faulty":
-        return np.ones(len(cls), bool), np.where(cls == "faulty", "faulty", "healthy").astype(object)
-    raise ValueError(task)
+def time_split(T: pd.DataFrame, mea: int, test_share: float = TEST_SHARE) -> tuple[np.ndarray, np.ndarray]:
+    """The last test_share of the responses of each state of one MEA, in file order."""
+    tr, te = [], []
+    for s in STATES:
+        g = T[(T["mea"] == mea) & (T["state"] == s)].sort_values("order")
+        k = len(g) - int(round(len(g) * test_share))
+        tr.append(g.index[:k])
+        te.append(g.index[k:])
+    return np.concatenate(tr), np.concatenate(te)
 
 
-def evaluate(table: pd.DataFrame, task: str, features: list[str], model: str, in_sample: bool = False) -> dict:
-    """Leave-one-window-out (or in-sample) predictions; accuracy, balanced accuracy and recall per class."""
-    from sklearn.model_selection import LeaveOneOut, cross_val_predict
-
-    m, y = task_labels(table["cls"], task)
-    X = table.loc[m, features].to_numpy(float)
-    if in_sample:
-        p = make_model(model).fit(X, y).predict(X)
-    else:
-        p = cross_val_predict(make_model(model), X, y, cv=LeaveOneOut())
-    rec = {c: float((p[y == c] == c).mean()) for c in sorted(set(y))}
-    out = {"task": task, "model": model, "n": int(len(y)), "accuracy": float((p == y).mean()),
-           "balanced_accuracy": float(np.mean(list(rec.values())))}
-    out.update({f"recall_{c}": v for c, v in rec.items()})
-    return out
+def other_cell(T: pd.DataFrame, train_mea: int, n_new: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Train on one MEA, plus the first n_new responses per state of the other; test on the rest of the other."""
+    tr = [np.nonzero((T["mea"] == train_mea).to_numpy())[0]]
+    te = []
+    for s in STATES:
+        g = T[(T["mea"] != train_mea) & (T["state"] == s)].sort_values("order")
+        tr.append(g.index[:n_new])
+        te.append(g.index[n_new:])
+    return np.concatenate(tr).astype(int), np.concatenate(te).astype(int)
 
 
-def confound_table(table: pd.DataFrame, tasks=TASKS, models=MODELS, sets: dict | None = None) -> pd.DataFrame:
-    """Every task x feature set x model, leave-one-window-out."""
-    sets = sets if sets is not None else feature_sets(table)
+def evaluate(X: np.ndarray, T: pd.DataFrame, tr, te, model) -> dict:
+    """Accuracy, recall per state and the share of the most frequent answer on the test responses."""
+    y = T["state"].to_numpy()
+    p = model.fit(X[tr], y[tr]).predict(X[te])
+    t = y[te]
+    return {"n_train": len(tr), "n_test": len(te), "accuracy": float((p == t).mean()),
+            **{f"recall_{s}": float((p[t == s] == s).mean()) for s in STATES},
+            "most_given": str(pd.Series(p).mode()[0]), "most_given_share": float(pd.Series(p).value_counts(normalize=True).iloc[0])}
+
+
+def split_table(X: np.ndarray, T: pd.DataFrame, kinds=INPUTS, seeds=SEEDS) -> pd.DataFrame:
+    """Every model, input and split. Random splits: one row per seed."""
     rows = []
-    for t in tasks:
-        for fs, cols in sets.items():
-            for mo in models:
-                r = evaluate(table, t, cols, mo)
-                r["features"] = fs
-                rows.append(r)
-    cols = ["task", "features", "model", "n", "accuracy", "balanced_accuracy"]
-    df = pd.DataFrame(rows)
-    return df[cols + [c for c in df.columns if c.startswith("recall_")]]
+    for kind in kinds:
+        Z = inputs(X, kind)
+        for name in models():
+            for mea in (1, 2):
+                base = {"inputs": kind, "model": name, "train_mea": mea}
+                for s in seeds:
+                    tr, te = random_split(T, mea, s)
+                    rows.append({**base, "split": "random 20 %, same cell", "seed": s, **evaluate(Z, T, tr, te, models(s)[name])})
+                tr, te = time_split(T, mea)
+                rows.append({**base, "split": "last 20 %, same cell", "seed": 0, **evaluate(Z, T, tr, te, models()[name])})
+                tr, te = other_cell(T, mea)
+                rows.append({**base, "split": "other cell", "seed": 0, **evaluate(Z, T, tr, te, models()[name])})
+    return pd.DataFrame(rows)
+
+
+def new_cell_labels(X: np.ndarray, T: pd.DataFrame, n_new=(0, 1, 5, 10, 20, 40), kinds=INPUTS) -> pd.DataFrame:
+    """Accuracy on the other cell when its first n_new responses per state join the training set."""
+    rows = []
+    for kind in kinds:
+        Z = inputs(X, kind)
+        for name in models():
+            for mea in (1, 2):
+                for n in n_new:
+                    tr, te = other_cell(T, mea, n)
+                    if len(te) == 0:
+                        continue
+                    rows.append({"inputs": kind, "model": name, "train_mea": mea, "n_new_per_state": n,
+                                 **evaluate(Z, T, tr, te, models()[name])})
+    return pd.DataFrame(rows)
+
+
+def neighbour_check(X: np.ndarray, T: pd.DataFrame, kind: str = "from start") -> pd.DataFrame:
+    """Are successive responses alike? RMS difference (mV) between neighbours in the file, and between random pairs."""
+    Z = inputs(X, kind) * 1000
+    rng = np.random.default_rng(0)
+    rows = []
+    for (mea, s), g in T.groupby(["mea", "state"], sort=False):
+        i = g.sort_values("order").index.to_numpy()
+        a, b = rng.permutation(i), rng.permutation(i)
+        ok = a != b
+        rows.append({"mea": mea, "state": s, "n": len(i),
+                     "next_rms_mV": float(np.sqrt(((Z[i[1:]] - Z[i[:-1]]) ** 2).mean(axis=1)).mean()),
+                     "random_rms_mV": float(np.sqrt(((Z[a[ok]] - Z[b[ok]]) ** 2).mean(axis=1)).mean()),
+                     "drift_first_to_last_mV": float((g["mean_V"].iloc[-10:].mean() - g["mean_V"].iloc[:10].mean()) * 1000)})
+    return pd.DataFrame(rows)

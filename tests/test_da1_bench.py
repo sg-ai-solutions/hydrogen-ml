@@ -173,3 +173,16 @@ def test_ratio_bootstrap():
     assert r["ratio"] == pytest.approx(2.0) and r["lo"] == pytest.approx(2.0) and r["hi"] == pytest.approx(2.0)
     r = B.ratio_bootstrap(e + rng.normal(0, 0.3, 200), e, g, n_boot=500)
     assert r["lo"] < r["ratio"] < r["hi"]
+
+
+def test_relative_to_mean_and_ratio_by_seed():
+    rows = [("H", "random", "mean", 0, 1.0), ("H", "random", "tree", 0, 0.2), ("H", "hard", "mean", 0, 2.0),
+            ("H", "hard", "tree", 0, 0.6), ("H", "random", "tree", 1, 0.4), ("H", "hard", "tree", 1, 0.4),
+            ("H", "random", "mean", 1, 1.0), ("H", "hard", "mean", 1, 2.0)]
+    fm = pd.DataFrame(rows, columns=["target", "split", "model", "seed", "MAE"]).assign(n=10)
+    r = B.relative_to_mean(fm).set_index(["split", "model"])
+    assert r.loc[("hard", "tree"), "vs_mean"] == pytest.approx(0.25)
+    assert r.loc[("hard", "tree"), "ratio"] == pytest.approx(0.5 / 0.3)
+    assert r.loc[("hard", "tree"), "ratio_vs_mean"] == pytest.approx(0.25 / 0.3)
+    s = B.ratio_by_seed(fm, "hard").set_index("model")
+    assert s.loc["tree", "min"] == pytest.approx(1.0) and s.loc["tree", "max"] == pytest.approx(3.0) and s.loc["tree", "size"] == 2

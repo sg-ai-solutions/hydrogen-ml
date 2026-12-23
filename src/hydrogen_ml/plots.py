@@ -74,7 +74,7 @@ def one_loop(df: pd.DataFrame, loop: int, path: Path | str | None = None):
     """Voltage and current density of one loop, coloured by technique (EIS rows left out)."""
     d = df[(df["loop"] == loop) & (df["freq_Hz"] == 0)]
     style.apply(strict=False)
-    fig, axes = plt.subplots(2, 1, figsize=(174 * style.MM, 90 * style.MM), sharex=True)
+    fig, axes = plt.subplots(2, 1, figsize=(174 * style.MM, 105 * style.MM), sharex=True)
     for tq, g in d.groupby("technique"):
         lab = f"T{tq}: {TECHNIQUES.get(int(tq), '')}"
         axes[0].plot(g["time_h"], g["voltage_V"], ".", ms=1, label=lab)
@@ -82,7 +82,9 @@ def one_loop(df: pd.DataFrame, loop: int, path: Path | str | None = None):
     axes[0].set_ylabel("voltage (V)")
     axes[1].set_ylabel("j (A cm$^{-2}$)")
     axes[1].set_xlabel("time (h)")
-    axes[0].legend(markerscale=8, frameon=False, loc="upper right")
+    handles, labels = axes[0].get_legend_handles_labels()
+    axes[1].legend(handles, labels, markerscale=8, frameon=False, ncol=2, loc="upper center",
+                   bbox_to_anchor=(0.5, -0.28))  # below the panels, off the data
     axes[0].set_title(f"DB1, loop {loop}")
     fig.tight_layout()
     if path is not None:

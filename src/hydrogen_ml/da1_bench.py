@@ -406,6 +406,32 @@ def pooled_errors(pred: pd.DataFrame) -> pd.DataFrame:
     return p.groupby(keys, as_index=False).agg(y=("y", "first"), yhat=("yhat", "mean"), ae=("ae", "mean"))
 
 
+def relative_to_mean(fm: pd.DataFrame, reference: str = "random") -> pd.DataFrame:
+    """Median fold MAE of each model divided by that of the mean model on the same split, next to the plain ratio.
+
+    A hard split can also hold a harder test set: the mean model shows by how much. fm: fold metrics (target, split,
+    model, MAE). Columns: MAE, vs_mean (MAE / MAE of the mean model), ratio (MAE / MAE on `reference`) and
+    ratio_vs_mean (vs_mean / vs_mean on `reference`)."""
+    m = fm.groupby(["target", "split", "model"]).MAE.median().rename("MAE").reset_index()
+    base = m[m.model == "mean"].set_index(["target", "split"]).MAE
+    m["vs_mean"] = m.MAE.to_numpy() / base.loc[list(zip(m.target, m.split))].to_numpy()
+    ref = m[m.split == reference].set_index(["target", "model"])
+    key = list(zip(m.target, m.model))
+    m["ratio"] = m.MAE.to_numpy() / ref.MAE.loc[key].to_numpy()
+    m["ratio_vs_mean"] = m.vs_mean.to_numpy() / ref.vs_mean.loc[key].to_numpy()
+    return m
+
+
+def ratio_by_seed(fm: pd.DataFrame, split: str = "grouped (pair)", reference: str = "random") -> pd.DataFrame:
+    """MAE(split) / MAE(reference) for each target, model and seed (mean over the folds of a seed, weighted by the
+    test size): how much the ratio moves with the draw of the splits."""
+    d = fm[fm.split.isin([split, reference])]
+    w = d.assign(abs_sum=d.MAE * d.n).groupby(["target", "model", "seed", "split"])[["abs_sum", "n"]].sum()
+    mae = (w.abs_sum / w.n).unstack("split")
+    r = (mae[split] / mae[reference]).rename("ratio").reset_index()
+    return r.groupby(["target", "model"]).ratio.agg(["mean", "std", "min", "max", "size"]).reset_index()
+
+
 def per_element_error(errors: pd.DataFrame, elements=None) -> pd.DataFrame:
     """MAE over the test alloys that contain each element, per split x model (from pooled_errors or LOEO rows)."""
     els = errors.surface.map(lambda s: [e for e, _ in D1.parse_composition(s)])

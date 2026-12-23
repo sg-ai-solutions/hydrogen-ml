@@ -32,7 +32,7 @@ SPLIT_LOOK = {  # marker, colour, short legend name
     "random": ("o", style.COLORS["black"], "random"),
     "grouped (pair)": ("s", style.COLORS["blue"], "grouped by pair"),
     "leave one element out": ("^", style.COLORS["orange"], "leave one element out"),
-    "LOCO (k-means)": ("D", style.COLORS["green"], "LOCO, k = 2-10"),
+    "LOCO (k-means)": ("D", style.COLORS["green"], "LOCO, k = 2–10"),
     "value range": ("v", style.COLORS["red"], "value range, 5 % tails"),
     # DA3 (OC20) splits that DA1 does not have (random and leave one element out keep the DA1 look)
     "grouped (bulk)": ("p", style.COLORS["purple"], "grouped by bulk"),
@@ -55,18 +55,19 @@ def _log_axis(ax, which="y", ticks=_LOG_TICKS):
     axis.set_minor_formatter(NullFormatter())
 
 
-BAND = 0.5  # eV, half-width of the parity band: upper end of the 0.2-0.5 eV GGA-vs-experiment gap (our pick)
+BAND = 1.0  # eV, dashed guide lines of the parity panels: errors beyond them are counted in the text (our pick)
 
 
 def figure_parity_learning(pred: pd.DataFrame, parity_models: list, lc: pd.DataFrame, lc_models: list, target: str = "N",
                            mean_mae: dict | None = None, floor: float = DFT_FLOOR, band: float = BAND,
                            name: str = "da1_parity_learning",
                            folder: Path | str = FIGURES, strict: bool = True, save: bool = True):
-    """Figure (117 mm wide): a parity plots of three models under the grouped split for one target, with a light
-    band of +/- `band` (label noise against experiment, 0.2-0.5 eV) and a dark band of +/- `floor` (DFT reproduction
-    MAE, barely wider than the diagonal at this scale) around the diagonal; b learning curves, random vs grouped.
+    """Figure (117 mm wide): a parity plots of three models under the grouped split for one target, with dashed
+    guide lines at +/- `band` around the diagonal; b learning curves, random vs grouped, with the DFT reproduction MAE
+    (`floor`) as a dash-dot line.
 
-    pred: one test prediction per alloy (columns model, y, yhat), e.g. seed 0 of the grouped split.
+    pred: one test prediction per alloy (columns model, y, yhat), e.g. seed 0 of the grouped split. An optional boolean
+    column `doubtful` (label replaced by a weaker site, or no hollow site stored) draws those alloys as filled squares.
     lc: one row per fold (columns split, model, n_train_alloys, MAE); median and interquartile range over folds and
     seeds are drawn. mean_mae: {split: MAE of the mean model at the largest size}, drawn as a reference line.
     """
@@ -86,10 +87,12 @@ def figure_parity_learning(pred: pd.DataFrame, parity_models: list, lc: pd.DataF
     for i, m in enumerate(parity_models):
         ax = fig.add_axes([left + i * (w + gap), 1 - 44.0 / H, w, 33.0 / H])
         g = pred[pred.model == m]
-        ax.fill_between([lo, hi], [lo - band, hi - band], [lo + band, hi + band], color="0.88", lw=0, zorder=1)
-        ax.fill_between([lo, hi], [lo - floor, hi - floor], [lo + floor, hi + floor], color="0.6", lw=0, zorder=1)
+        for d in (-band, band):
+            ax.plot([lo, hi], [lo + d, hi + d], ls=(0, (4, 3)), color="0.35", lw=0.5, zorder=2)
         ax.plot([lo, hi], [lo, hi], "-", color="0.3", lw=0.6, zorder=2)
-        ax.plot(g.y, g.yhat, "o", ms=1.5, mfc="none", mew=0.35, color="k", zorder=3)
+        odd = g.doubtful.to_numpy(bool) if "doubtful" in g else np.zeros(len(g), bool)
+        ax.plot(g.y[~odd], g.yhat[~odd], "o", ms=1.5, mfc="none", mew=0.35, color="0.35", zorder=3)
+        ax.plot(g.y[odd], g.yhat[odd], "s", ms=1.4, mew=0, color=style.COLORS["red"], zorder=4)
         ax.set_xlim(lo, hi)
         ax.set_ylim(lo, hi)
         ax.set_aspect("equal")
@@ -149,15 +152,16 @@ def figure_parity_learning(pred: pd.DataFrame, parity_models: list, lc: pd.DataF
     ax.set_xlabel("Training alloys (plus the pure metals)")
     ax.set_ylabel(f"MAE of {lab} (eV)")
     # key inside, in the empty band between the floor line and the lowest curve
-    ax.legend(handles, labels, loc="lower left", bbox_to_anchor=(0.0, 0.115), ncol=3, handlelength=2.2,
-              handletextpad=0.5, labelspacing=0.3, columnspacing=1.5, borderaxespad=0.4)
+    ax.legend(handles, labels, loc="lower left", bbox_to_anchor=(0.0, 0.115), ncol=3, handlelength=1.9,
+              handletextpad=0.5, labelspacing=0.3, columnspacing=0.7, borderaxespad=0.4)
     style.panel_label(ax, "b", x=-0.09, y=1.0)
     paths = style.save(fig, name, folder=folder) if save else []
     return fig, paths
 
 
-def _mae_panel(ax, fm: pd.DataFrame, models: list, splits: list, floor: float, offsets: np.ndarray, ylim):
+def _mae_panel(ax, fm: pd.DataFrame, models: list, splits: list, floor: float | None, offsets: np.ndarray, ylim):
     """Per-fold MAE (small opaque grey points) and the median per split (large marker) for each model slot.
+    floor: height of the dash-dot line, None for no line.
 
     A model slot with no result in this panel is marked "n.a." so that it does not read as an empty result."""
     rng = np.random.default_rng(0)
@@ -175,7 +179,8 @@ def _mae_panel(ax, fm: pd.DataFrame, models: list, splits: list, floor: float, o
             ax.plot([i + dx], [np.median(v)], mk, ms=3.6, mew=0.6, mec="k", color=col, zorder=4)
     for i in range(1, len(models)):
         ax.axvline(i - 0.5, color="0.88", lw=0.5, zorder=0)
-    ax.axhline(floor, color="0.35", ls="-.", lw=0.7, zorder=1)
+    if floor is not None:
+        ax.axhline(floor, color="0.35", ls="-.", lw=0.7, zorder=1)
     ax.set_xlim(-0.5, len(models) - 0.5)
     ax.set_ylim(*ylim)
     _log_axis(ax, "y")
@@ -192,7 +197,8 @@ def figure_split_benchmark(fm: pd.DataFrame, targets=("H", "N", "NH"), models: l
     """Figure (117 mm wide): MAE per model x split type, one panel per target (E_H, E_N, E_NH on DA1).
 
     fm: fold metrics with columns target, split, model, MAE (one row per fold x seed). The mean model is the baseline
-    on the same axes; the dash-dot line is the DFT reproduction MAE. da3: optional fold metrics of the same benchmark
+    on the same axes; the dash-dot line is the DFT reproduction MAE of DA1 (not drawn on DA3, another code and
+    functional). da3: optional fold metrics of the same benchmark
     on DA3 (OC20), drawn as an extra bottom panel on the same model slots and the same axis (columns split, model,
     MAE; one target); its splits that DA1 does not have are added to the legend (looks in SPLIT_LOOK, else a default
     look). da3_label: y-axis label of that panel; da3_tag: data set name written in its upper right corner.
@@ -229,7 +235,7 @@ def figure_split_benchmark(fm: pd.DataFrame, targets=("H", "N", "NH"), models: l
         axes.append(ax)
     if da3 is not None:
         ax = fig.add_axes([0.105, bottom_mm / H, 0.885, row_h / H])
-        _mae_panel(ax, da3, d_models, d_splits, floor, np.linspace(-0.3, 0.3, len(d_splits)), ylim)
+        _mae_panel(ax, da3, d_models, d_splits, None, np.linspace(-0.3, 0.3, len(d_splits)), ylim)
         ax.set_ylabel(da3_label)
         ax.text(0.985, 0.93, da3_tag, transform=ax.transAxes, ha="right", va="top")
         ax.set_xticklabels([MODEL_TICK.get(m, m) for m in d_models])

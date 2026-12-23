@@ -119,3 +119,7 @@ def test_lmdb_files_lists_archive_headers(tmp_path):
     L = D2.lmdb_files(path)
     assert sorted(L.split) == ["train", "val_id"]
     assert L.set_index("split").bytes.to_dict() == {"train": 10, "val_id": 7}
+
+
+def test_anomaly_names_follow_the_oc20_documentation():
+    assert D3.ANOMALY_NAMES[1] == "adsorbate dissociated" and D3.ANOMALY_NAMES[2] == "adsorbate desorbed"

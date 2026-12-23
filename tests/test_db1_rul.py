@@ -127,3 +127,27 @@ def test_wrong_settings_look_better_than_the_right_one():
     tab = R.wrong_vs_right(s, split_h=8000.0, end_h=13608.0).set_index("setting")
     right = tab.loc["right: chronological, causal, no time, 500 h", "model_mae_mV"]
     assert tab.loc["all four wrong together", "model_mae_mV"] < right
+
+
+def test_rul_table_counts_an_origin_once_across_a_gap():
+    s = _series(slope_mV_kh=10.0, noise=0.1, n=200)
+    s = s[(s["time_h"] < 3000) | (s["time_h"] > 4200)].reset_index(drop=True)  # a 1,200 h gap, origins every 250 h
+    rul = R.rul_table(s, [R.LinearTrend()], thresholds=(60.0,), step_h=250.0)
+    assert not rul["origin_h"].duplicated().any()
+
+
+def test_predicted_dates_of_a_clean_line():
+    s = _series(slope_mV_kh=10.0, noise=0.05, n=200)
+    d = R.predicted_dates(R.rul_table(s, [R.LinearTrend()], thresholds=(50.0,)), "linear", 50.0)
+    assert (d["origin_h"].diff().dropna() > 0).all()
+    assert np.abs(d.loc[d["origin_h"] > 2000, "off_h"]).max() <= 100.0  # the crossing rule waits for two more points
+    assert (d["band_h"] >= 0).all() and np.allclose(d["off_h"], d["date_h"] - d["true_h"])
+
+
+def test_split_date_range_has_one_block_per_date():
+    s = _series(slope_mV_kh=7.0, noise=0.5, n=250)
+    out = R.split_date_range(s, splits=(5000.0, 6000.0), end_h=12000.0)
+    one = R.wrong_vs_right(s, split_h=6000.0, end_h=12000.0)
+    got = out[out["split_h"] == 6000.0].reset_index(drop=True)
+    assert set(out["split_h"]) == {5000.0, 6000.0} and len(got) == len(one)
+    assert np.allclose(got["model_r2"], one["model_r2"])

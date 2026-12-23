@@ -559,8 +559,12 @@ def rul_table(series: pd.DataFrame, models: list, thresholds=THRESHOLDS_MV, step
         if not np.isfinite(eol):
             continue
         r0 = series[series["regime"] == int(series.loc[series["time_h"] <= eol, "regime"].iloc[-1])]
+        t_last = np.nan
         for t0g in np.arange(r0["time_h"].iloc[0] + min_train_h, eol, step_h):
             t0 = float(t[t <= t0g][-1])
+            if t0 == t_last:  # a gap in the record: the same last point again, the same forecast
+                continue
+            t_last = t0
             t_tr, y_tr = train_slice(series, t0)
             if len(t_tr) < 10:
                 continue
@@ -587,6 +591,17 @@ def rul_summary(rul: pd.DataFrame) -> pd.DataFrame:
                  share_late=("rel_error", lambda e: float(np.mean(e > 0))),
                  share_never=("pred_rul_h", lambda p: float(np.mean(~np.isfinite(p)))),
                  band_coverage=("in_band", "mean")).reset_index()
+
+
+def predicted_dates(rul: pd.DataFrame, model: str, threshold: float) -> pd.DataFrame:
+    """Predicted date of a threshold against the date of the forecast (h), with the ends of the 90 % band and the
+    distance to the date on which it was reached (negative = the forecast is too early)."""
+    r = rul[(rul.model == model) & (rul.threshold_mV == threshold)].sort_values("origin_h")
+    d = pd.DataFrame({"origin_h": r.origin_h, "true_h": r.true_eol_h, "date_h": r.origin_h + r.pred_rul_h,
+                      "early_h": r.origin_h + r.pred_rul_early_h, "late_h": r.origin_h + r.pred_rul_late_h})
+    d["off_h"] = d.date_h - d.true_h
+    d["band_h"] = d.late_h - d.early_h
+    return d.reset_index(drop=True)
 
 
 # --- right vs wrong evaluation ----------------------------------------------------------------------
@@ -658,3 +673,12 @@ def wrong_vs_right(series: pd.DataFrame, split_h: float = 8000.0, end_h: float =
                      "model_mae_mV": mean_absolute_error(true, pred), "model_r2": r2_score(true, pred),
                      "persistence_mae_mV": mean_absolute_error(true, base), "persistence_r2": r2_score(true, base)})
     return pd.DataFrame(rows)
+
+
+def split_date_range(series: pd.DataFrame, splits=(5000.0, 6000.0, 7000.0, 8000.0, 9000.0, 10000.0),
+                     end_h: float = 13608.0, seed: int = 0) -> pd.DataFrame:
+    """`wrong_vs_right` repeated over several dates of the chronological split: one row per setting and date.
+
+    A single date is one draw: the scores of the honest rows move with it, those of the random split do not."""
+    return pd.concat([wrong_vs_right(series, split_h=s, end_h=end_h, seed=seed).assign(split_h=s) for s in splits],
+                     ignore_index=True)

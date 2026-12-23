@@ -128,3 +128,15 @@ def test_window_counts():
                          "E_min": [-0.5, -0.2, 1.5, -2.0]})
     w = L.window_counts(best, peak=-0.5)
     assert w["in_window"] == 2 and w["in_window_no_precious"] == 1 and w["surfaces"] == 4
+
+
+def test_error_by_label_group():
+    flags = pd.DataFrame({"ads": "N", "surface": list("abcd"), "flagged": [True, False, False, True],
+                          "E_min_kept": [0.1, 0.2, 0.3, np.nan], "has_hollow": [True, False, True, True]})
+    m = L.label_group_masks(flags, ["c", "b", "a"], "N")
+    assert m["label replaced"].tolist() == [False, False, True] and m["no hollow site"].tolist() == [False, True, False]
+    assert m["clean label"].tolist() == [True, False, False]
+    pred = pd.DataFrame({"surface": ["c", "b", "a"], "y": [0.0, 0.0, 0.0], "yhat": [0.1, -1.5, 2.5]})
+    e = L.error_by_label_group(pred, flags, "N").set_index("group")
+    assert e.loc["all", "n"] == 3 and e.loc["clean label", "MAE"] == pytest.approx(0.1)
+    assert e.loc["all", "n_over_1eV"] == 2 and e.loc["label replaced", "max_error"] == pytest.approx(2.5)

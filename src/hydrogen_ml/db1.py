@@ -107,8 +107,10 @@ REGIME_CHANGE_H = 15100.0
 
 # Stein et al. 2025 (ACS Appl. Mater. Interfaces, doi 10.1021/acsami.4c22455), Pt-coated PTL:
 # rates from linear regression of Ecell at 3 A/cm2, third polarisation curve after each stress
-# phase, BoT at 150 h. DB1 is very likely the same cell, continued (not stated by the authors).
-STEIN2025_PT_RATES_UV_H = {"150-1000 h": 17.0, "1000-5000 h": 4.0, "150-5000 h": 7.0}
+# phase, BoT at 150 h: one rate per 1,000 h interval, and the overall rate over 5,000 h. DB1 is very
+# likely the same cell, continued (not stated by the authors).
+STEIN2025_PT_RATES_UV_H = {"150-1000 h": 17.0, "1000-2000 h": 4.0, "2000-3000 h": 7.0, "3000-4000 h": 8.0,
+                           "4000-5000 h": 0.0, "150-5000 h": 7.0}
 
 
 def events_table() -> pd.DataFrame:

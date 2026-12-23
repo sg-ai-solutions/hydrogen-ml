@@ -495,3 +495,42 @@ def timeline_frame(score_run: pd.DataFrame, gap_run: pd.DataFrame, q: float = 0.
     gap_t = set(gap_run.loc[gap_run["score"] > gap_run[f"thr_{q}"], "time_h"])
     return pd.DataFrame({"time_h": score_run["time_h"], "ratio": score_run["score"] / score_run[f"thr_{q}"],
                          "in_window": score_run["event_id"] >= 0, "gap_alarm": score_run["time_h"].isin(gap_t)})
+
+
+# --- how much of the detection rate is chance ----------------------------------------------------------------------
+def wilson_interval(k: int, n: int, z: float = 1.959964) -> tuple[float, float]:
+    """95 % Wilson score interval of a proportion k / n."""
+    p = k / n
+    mid = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return float(mid - half), float(mid + half)
+
+
+def chance_detections(run: pd.DataFrame, events: pd.DataFrame, q: float = 0.99, n_draws: int = 2000,
+                      max_window_h: float = 200.0, seed: int = 0) -> dict:
+    """Unplanned events that this detector would "find" in normal operation, by false alarms alone.
+
+    The window of each detectable unplanned event (its length capped at max_window_h) is moved to a random time of the
+    test period where it holds rows and touches no event window; it counts as a hit when a false alarm falls inside.
+    Returns the mean number of hits, its 5 and 95 % quantiles over the draws and the share of draws with k or more."""
+    alarm = _alarm(run, q)
+    t, lab = run["time_h"].to_numpy(float), run["event_id"].to_numpy()
+    ev = evaluate(run, events, q)["per_event"]
+    ids = ev.loc[ev["unplanned"] & ev["detectable"], "event_id"]
+    w = events[events["event_id"].isin(ids)]
+    lengths = np.minimum(w["win_b"].to_numpy(float) - w["win_a"].to_numpy(float), max_window_h)
+    false_t, event_t = t[alarm & (lab < 0)], t[lab >= 0]
+    rng = np.random.default_rng(seed)
+    hits = np.zeros((n_draws, len(lengths)), bool)
+    for j, L in enumerate(lengths):
+        a = np.empty(0)
+        while len(a) < n_draws:  # windows that hold at least one row and touch no event
+            c = rng.uniform(t.min(), t.max() - L, 4 * n_draws)
+            n_ev = np.searchsorted(event_t, c + L, "right") - np.searchsorted(event_t, c, "left")
+            n_all = np.searchsorted(t, c + L, "right") - np.searchsorted(t, c, "left")
+            a = np.r_[a, c[(n_ev == 0) & (n_all > 0)]]
+        a = a[:n_draws]
+        hits[:, j] = np.searchsorted(false_t, a + L, "right") > np.searchsorted(false_t, a, "left")
+    n = hits.sum(1)
+    return {"n_events": len(lengths), "mean_hits": float(n.mean()), "q05": float(np.quantile(n, 0.05)),
+            "q95": float(np.quantile(n, 0.95)), "p_at_least": lambda k: float((n >= k).mean())}

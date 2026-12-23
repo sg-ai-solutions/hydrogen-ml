@@ -392,3 +392,17 @@ def mask_sensitivity(t, y, intr: pd.DataFrame, a: float, b: float, recoveries=(0
         rows.append({"recovery_h": r, "n": int(keep.sum()), "share_masked": float(1 - keep.sum() /
                      max(1, ((t >= a) & (t <= b)).sum())), "rate_uV_h": linear_rate_uV_h(t[keep], y[keep])})
     return pd.DataFrame(rows)
+
+
+def loss_breakdown(curves: pd.DataFrame, at_h, half_window_h: float = 250.0, technique: int = 3, cycle: int = 2) -> pd.DataFrame:
+    """Reversible, kinetic, ohmic and remaining part of the voltage at 3 A/cm2 (mV) around each date of at_h: medians
+    of the usable curves of one kind (technique, cycle) within +/- half_window_h."""
+    c = curves[(curves["technique"] == technique) & (curves["cycle"] == cycle) & curves["use"].astype(bool)]
+    rows = []
+    for h in at_h:
+        g = c[(c["time_h"] - h).abs() <= half_window_h]
+        rows.append({"time_h": h, "n_curves": len(g), "V_3_mV": 1000 * g["V_3"].median(),
+                     "E_rev_mV": 1000 * g["e_rev_V"].median(), "kinetic_mV": g["eta_kin_3_mV"].median(),
+                     "ohmic_mV": g["eta_ohm_3_mV"].median(), "rest_mV": g["eta_rest_3_mV"].median(),
+                     "tafel_mV_dec": g["tafel_mV_dec"].median(), "HFR_mohm_cm2": g["HFR_3_mohm_cm2"].median()})
+    return pd.DataFrame(rows)

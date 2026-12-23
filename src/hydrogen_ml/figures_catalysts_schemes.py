@@ -18,10 +18,10 @@ from .schemes import canvas as _canvas
 
 def figure_discovery_loop(name: str = "discovery_loop", folder: Path | str = FIGURES, strict: bool = True,
                           save: bool = True):
-    """Figure (117 mm wide): the ML discovery loop for catalysts, and where leakage and label noise enter.
+    """Figure (117 mm wide): the ML discovery loop for catalysts, and where leakage and label errors enter.
 
     Four steps in a loop: data, model, candidates, DFT or experiment, back to data. Two dashed boxes in the
-    alarm colour mark where error enters: leakage between data and model and label noise between the calculation
+    alarm colour mark where error enters: leakage between data and model and label errors between the calculation
     and the data.
     """
     style.apply(strict=strict)
@@ -53,8 +53,8 @@ def figure_discovery_loop(name: str = "discovery_loop", folder: Path | str = FIG
          "near-copies on both sides of the split; inputs that hold\nDFT results of the test system; tuning on the test set",
          **dashed)
     _arrow(ax, (ex, ey_top - eh / 2), (ex, yt + 0.6), color=ALARM, lw=0.8)
-    _box(ax, ex, ey_bot, ew, eh, "Label noise",
-         "functional vs experiment 0.2-0.5 eV; two DFT runs of\nthe same data 0.07 eV; missing calculations not at random",
+    _box(ax, ex, ey_bot, ew, eh, "Label error",
+         "functional against experiment, about 0.2 eV; two DFT runs\nof the same data, 0.07 eV; calculations missing not at random",
          **dashed)
     xa = ex - ew / 2 + 4.0
     _arrow(ax, (xa, ey_bot + eh / 2), (xa, yb - bh / 2), color=ALARM, lw=0.8)
@@ -62,19 +62,22 @@ def figure_discovery_loop(name: str = "discovery_loop", folder: Path | str = FIG
     return fig, paths
 
 
-# Model families: label, typical training-data range (number of DFT calculations, log10), row from the
-# bottom (more physics built in = higher row). Ranges and order are our reading of the cited reviews
-# (Dunn 2020, Reiser 2022, Omranpour 2025), not measurements.
+# Model families: label, training-data range (number of DFT calculations, log10), row from the bottom (more
+# physics built in = higher row). The ends of the three upper data-hungry bars are published studies:
+# graph networks from about 300 (back_2019_design) to 134 million structures (chanussot_2021_oc20); NequIP from
+# about 100 (batzner_2022_e); universal potentials from 188,000 (chen_2022_universal, M3GNet) to about 500 million
+# (UMA, yuan_2026_foundation). The other ends and the order are our reading of the reviews (Dunn 2020, Reiser 2022,
+# Omranpour 2025).
 ADSORPTION_FAMILIES = [
     ("Trees on composition features", (2.0, 5.0)),
     ("Ridge and GPR on descriptors", (1.7, 4.0)),
-    ("Graph networks on relaxed structures (CGCNN, OC20 models)", (4.0, 7.0)),
-    ("System-specific potentials (NequIP, Allegro)", (3.0, 5.0)),
-    ("Universal potentials (M3GNet, MACE-MP-0)", (6.0, 8.4)),
+    ("Graph networks (CGCNN to the OC20 models)", (2.5, 8.1)),
+    ("System-specific potentials (NequIP, Allegro)", (2.0, 5.0)),
+    ("Universal potentials (M3GNet to UMA)", (5.3, 8.7)),
     ("Scaling relations, d-band descriptors", (1.0, 2.7)),
 ]
 # The only measured numbers of this figure: the sizes of our two E_N targets and of MPtrj
-ADSORPTION_OUR_DATA = (1796, 11067)  # E_N labels on DA1 and on DA3 (da1_labels, da3_labels)
+ADSORPTION_OUR_DATA = (1733, 11067)  # E_N labels of the benchmarks on DA1 and on DA3 (da1_bench, da3_bench)
 MPTRJ_SIZE = 1.6e6  # MPtrj, training set of MACE-MP-0 (yuan_2026_foundation; batatia_2025_foundation)
 
 
@@ -82,15 +85,15 @@ def figure_model_families(name: str = "model_families", folder: Path | str = FIG
                           save: bool = True):
     """Figure (117 mm wide): model families placed by training data needed (x, log) and physics built in (y).
 
-    Each bar spans the data range where a family is typically trained (our reading of the reviews); rows go up
-    with the physics built in. Grey band: the sizes of our two E_N targets (DA1, DA3); dashed mark on the x axis: MPtrj,
+    Each bar spans the training-set sizes of a family (sources above ADSORPTION_FAMILIES); rows go up with the physics
+    built in. Grey band: the sizes of our two E_N targets (DA1, DA3); dashed mark on the x axis: MPtrj,
     the training set of MACE-MP-0.
     """
     style.apply(strict=strict)
     fig = style.figure(116.0, 66.0)
     ax = fig.add_axes([0.045, 0.15, 0.945, 0.83])
-    family_chart(ax, ADSORPTION_FAMILIES, ADSORPTION_OUR_DATA, "DA1 and DA3\n(this work)", xlim=(0.8, 8.6),
-                 xlabel="Training data typically needed (DFT calculations)", mark=MPTRJ_SIZE,
+    family_chart(ax, ADSORPTION_FAMILIES, ADSORPTION_OUR_DATA, "alloy set and OC20\n(this work)", xlim=(0.8, 9.0),
+                 xlabel="Training data (DFT calculations)", mark=MPTRJ_SIZE,
                  mark_label="MPtrj (1.6 million)", right_from=6.5)
     paths = style.save(fig, name, folder=folder) if save else []
     return fig, paths

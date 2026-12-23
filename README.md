@@ -25,8 +25,8 @@ The tests use small synthetic data only; no dataset is needed to run them.
 
 ## Datasets
 
-The data are not included. Download each one from its DOI and unpack it under `data/raw/<folder>`; the
-readers (`hydrogen_ml.da1`, `hydrogen_ml.db1`, ...) document the files they expect. Processed tables are
+The data are not included. Download each one from its DOI and unpack it under `data/raw/<folder>`
+(DB4 and DB5 stay zipped, as downloaded); the readers (`hydrogen_ml.da1`, `hydrogen_ml.db1`, ...) document the files they expect. Processed tables are
 written to `data/processed/` and figures to `figures/`.
 
 | Id  | Content | Source (DOI) | Licence | Folder under `data/raw/` |
@@ -37,12 +37,10 @@ written to `data/processed/` and figures to `figures/`.
 | DB1 | PEM water electrolysis single cell, more than 20,000 h | 10.5281/zenodo.23990114 | CC BY 4.0 | `DB1-pemwe-hannover` |
 | DB2 | PEM electrolysis cells under current ripple, 1,000 h | 10.17632/93jz2rgy4d.2 | CC BY 4.0 | `DB2-ripple-mendeley` |
 | DB3 | Two 24-cell PEM fuel-cell stacks, WLTC-based stress test | 10.5281/zenodo.13166135 | CC BY 4.0 | `DB3-ast-pemfc-zenodo` |
-| DB4 | IEEE PHM Data Challenge 2014, two PEM fuel-cell stacks | 10.25666/DATAUBFC-2021-07-19 | CC BY-NC-SA | `DB4-phm2014-fclab` |
-| DB5 | PEM fuel-cell system fault windows | 10.17028/rd.lboro.4009959.v1 | CC BY-NC 4.0 | `DB5-fault-loughborough` |
+| DB4 | 10-cell PEM fuel-cell stack under a heavy-duty load cycle, 200 cycles, 1 s | 10.5281/zenodo.20715542 | CC BY 4.0 | `DB4-realhyfc-stack` |
+| DB5 | Voltage responses of two PEM fuel cells: normal, air starvation, drying | 10.17632/pn95bsbhv9.1 | CC BY 4.0 | `DB5-ucl-fault-responses` |
 | DB6 | PEM and alkaline electrolysis on a dynamic wind profile | 10.26165/JUELICH-DATA/PYGQTO | CC BY | `DB6-juelich-dynamic-wind` |
 | DB7 | PEM water electrolysis single cell under an accelerated stress test, 1,402 h | 10.25835/yun7znp0 | CC BY 4.0 | `DB7-luh-ast-1402h` |
-
-DB4 and DB5 are under non-commercial licences: respect their terms when you publish results from them.
 
 Pickle files from outside sources (OC20 and OC22 metadata) are read only with `hydrogen_ml.safe_pickle`, which
 refuses any pickle that would run code while loading.

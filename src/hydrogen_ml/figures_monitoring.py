@@ -1,4 +1,4 @@
-"""Figures of the electrolyser monitoring analyses (signal to features, detection, forecast). Style from hydrogen_ml.style."""
+"""Figures of the electrolyser monitoring analyses (signal to features, detection, forecast, unseen cells). Style from hydrogen_ml.style."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from matplotlib.ticker import FormatStrFormatter, FuncFormatter, MultipleLocator
 from . import style
 from .db1 import ANALYTICAL_WINDOWS, REGIME_CHANGE_H
 from .db1_health import BREAK_IN_H
+from .paths import FIGURES
 
 BLOCK_NAMES = {1: "conditioning", 2: "stress at 2 V", 3: "curves", 4: "start-stop", 5: "curves"}
 BLOCK_COLORS = {1: "#f2f2f2", 2: "#ddeaf6", 3: "#fdebd3", 4: "#dff1e9", 5: "#fdebd3"}
@@ -28,8 +29,8 @@ def figure_signal_to_features(curves_ind: pd.DataFrame, loop_rows: pd.DataFrame,
                               name: str = "db1_signal_to_features"):
     """Figure (117 mm wide): a whole record, b one loop segmented, c one curve with its fit, d health indicator.
 
-    Readable in black and white: open vs filled markers (a), circles vs squares and dashed vs solid fit (c),
-    circles vs triangles, open markers for loops not fitted (d).
+    Readable in black and white: open vs filled markers and long vs short event ticks (a), circles vs squares and
+    dashed vs solid fit (c), circles vs triangles, open markers for loops not fitted (d).
 
     curves_ind: curve table with V_3 and `use`, third curve after stress (technique 3, cycle 2).
     loop_rows: raw rows of one loop (EIS rows removed). one_curve: j_set, voltage_V, hfr_ohm_cm2.
@@ -52,9 +53,10 @@ def figure_signal_to_features(curves_ind: pd.DataFrame, loop_rows: pd.DataFrame,
     for a, b in ANALYTICAL_WINDOWS:
         ax.axvspan(a / 1000, b / 1000, color="0.88", lw=0, zorder=0)
     ax.axvline(REGIME_CHANGE_H / 1000, color="0.3", ls="--", lw=0.6, zorder=1)
-    for t, kind in zip(ev["time_h"], ev["kind"]):
-        ax.plot([t, t], [0.955, 1.0], transform=ax.get_xaxis_transform(), lw=0.6,
-                color=style.COLORS["red"] if kind == "unplanned" else "0.45", clip_on=False, zorder=3)
+    for t, kind in zip(ev["time_h"], ev["kind"]):  # unplanned: long thick black tick; planned: short thin grey tick
+        unplanned = kind == "unplanned"
+        ax.plot([t, t], [0.94 if unplanned else 0.975, 1.0], transform=ax.get_xaxis_transform(),
+                lw=0.9 if unplanned else 0.6, color="k" if unplanned else "0.45", clip_on=False, zorder=3)
     lo, hi = np.nanpercentile(u["V_3"], [0.5, 99.5])
     ax.set_ylim(lo - 0.15 * (hi - lo), hi + 0.25 * (hi - lo))
     ax.yaxis.set_major_locator(MultipleLocator(0.04))  # 2 decimals, like the other panels
@@ -169,6 +171,9 @@ MODEL_LOOK = {
 }
 
 
+BAND_BLUE = "#cfe5f4"  # opaque light blue of the 90 % bands (EPS has no transparency)
+
+
 def _look(name, ms=2.6):
     lk = dict(MODEL_LOOK.get(name, dict(marker="o", ls="-", color="k", mfc=None)))
     mfc = lk.pop("mfc")
@@ -176,54 +181,76 @@ def _look(name, ms=2.6):
 
 
 def figure_forecast(series: pd.DataFrame, fan: pd.DataFrame, scores: pd.DataFrame, coverage: pd.DataFrame,
-                    fan_model: str, models: list, thresholds=(25.0, 50.0, 75.0), transition: tuple = (13608.0, 15136.0),
-                    ylim_top: float = 130.0, name: str = "db1_forecast", unseen: dict | None = None,
-                    unseen2: dict | None = None):
-    """Figure (117 mm wide): panels a-c on DB1; panel d on the unseen cell DB7 when `unseen` is given.
+                    rul: pd.DataFrame, models: list, thresholds=(25.0, 50.0, 75.0), rul_threshold: float = 75.0,
+                    rul_models: tuple = ("linear", "Kalman (linear state)"), transition: tuple = (13608.0, 15136.0),
+                    ylim_top: float = 130.0, name: str = "db1_forecast", folder=FIGURES, strict: bool = True):
+    """Figure (117 mm wide): forecasts on DB1 and what they mean for a maintenance date.
 
-    series: health_series output. fan: forecasts of one model from a few origins on a dense grid
-    (origin_h, time_h, q05, q50, q95). scores: score() output. coverage: coverage_curve() output.
-    unseen: see _unseen_forecast_panel (DB7 series, fans of the own-past and DB1-noise Kalman filters, DB1-trained boosting).
-    unseen2: the same for a second unseen cell (DB2), drawn as panel e beside d.
+    a forecasts of one model from a few origins (fan: origin_h, time_h, q05, q50, q95) over the observed series;
+    b predicted date of reaching `rul_threshold`, against the date of the forecast: median and 90 % band of
+    rul_models[0], median of rul_models[1] (markers at the top edge: predicted later than the axis, or never);
+    c error vs horizon (score() output); d interval coverage (coverage_curve() output).
+    series: health_series output. rul: rul_table output.
     """
-    style.apply()
-    if unseen is None:
-        fig = style.figure("full", 118)
-        gs = fig.add_gridspec(2, 2, height_ratios=(1.0, 1.0), hspace=0.42, wspace=0.36,
-                              left=0.10, right=0.985, top=0.965, bottom=0.215)
-    else:
-        BOT = 74.0 if unseen2 is None else 80.0  # mm below panels b and c: their key, then d (e) and its key
-        H = 92.0 + BOT  # a-c keep their 118 mm layout height
-        fig = style.figure("full", H)
-        gs = fig.add_gridspec(2, 2, height_ratios=(1.0, 1.0), hspace=0.42, wspace=0.36,
-                              left=0.10, right=0.985, top=1 - 4.1 / H, bottom=BOT / H)
+    style.apply(strict=strict)
+    H = 122.0
+    fig = style.figure("full", H)
+    gs = fig.add_gridspec(2, 2, height_ratios=(1.0, 1.0), hspace=0.40, wspace=0.40,
+                          left=0.095, right=0.985, top=1 - 4.5 / H, bottom=25.0 / H)
 
     # (a) forecasts from several origins
-    ax = fig.add_subplot(gs[0, :])
+    ax = fig.add_subplot(gs[0, 0])
     ax.axvspan(transition[0] / 1000, transition[1] / 1000, color="0.88", lw=0, zorder=0)
     ax.axvline(REGIME_CHANGE_H / 1000, color="0.3", ls="--", lw=0.6, zorder=1)
-    ax.plot(series["time_h"] / 1000, series["dv_mV"], "o", ms=1.4, mew=0, color="0.45", label="observed", zorder=2)
-    for i, (t0, g) in enumerate(fan.groupby("origin_h")):
+    ax.plot(series["time_h"] / 1000, series["dv_mV"], "o", ms=1.2, mew=0, color="0.45", zorder=2)
+    for t0, g in fan.groupby("origin_h"):
         x = g["time_h"] / 1000
         # opaque light blue (EPS has no transparency); the fans of the chosen origins do not overlap
-        ax.fill_between(x, g["q05"], g["q95"], color="#cfe5f4", lw=0, zorder=1,
-                        label="90 % interval" if i == 0 else None)
-        ax.plot(x, g["q50"], "-", lw=0.9, color=style.COLORS["blue"], zorder=3, label="forecast median" if i == 0 else None)
-        ax.plot([t0 / 1000], [g["q50"].iloc[0]], "|", ms=4, mew=0.8, color="k", zorder=4,
-                label="forecast origin" if i == 0 else None)
+        ax.fill_between(x, g["q05"], g["q95"], color=BAND_BLUE, lw=0, zorder=1)
+        ax.plot(x, g["q50"], "-", lw=0.9, color=style.COLORS["blue"], zorder=3)
+        ax.plot([t0 / 1000], [g["q50"].iloc[0]], "|", ms=5, mew=0.9, color="k", zorder=4)
     for thr in thresholds:
         ax.axhline(thr, color="0.25", ls=(0, (1, 2)), lw=0.6, zorder=1)
-        # labels at the left end, where the indicator is still far below the lines
-        ax.text(0.012, thr, f"+{thr:.0f} mV", transform=ax.get_yaxis_transform(), ha="left", va="bottom")
+        # labels under the lines at the right end, clear of the indicator
+        ax.text(0.985, thr - 1.5, f"+{thr:.0f} mV", transform=ax.get_yaxis_transform(), ha="right", va="top")
     ax.set_xlim(0, np.ceil(series["time_h"].max() / 1000))
     ax.set_ylim(-10, ylim_top)
+    ax.xaxis.set_major_locator(MultipleLocator(5))
     ax.set_xlabel(r"Time (10$^3$ h)")
-    ax.set_ylabel(r"$\Delta\mathit{E}$ at 3 A cm$^{-2}$ (mV)")
-    leg = ax.legend(loc="upper left", ncol=2, handlelength=1.4, handletextpad=0.4, columnspacing=1.0, borderaxespad=0.6)
-    leg.legend_handles[0].set_markersize(3.0)  # the small "observed" dot, made visible in the legend
+    ax.set_ylabel(r"$\Delta\mathit{V}$ at 3 A cm$^{-2}$ (mV)")
     style.panel_label(ax, "a")
 
-    # (b) error vs horizon
+    # (b) predicted date of reaching the threshold, against the date of the forecast
+    ax = fig.add_subplot(gs[0, 1])
+    r = rul[rul["threshold_mV"] == rul_threshold].drop_duplicates(["model", "origin_h"]).sort_values("origin_h")
+    eol = float(r["true_eol_h"].iloc[0]) / 1000
+    top = 20.0
+    g = r[r["model"] == rul_models[0]]
+    t0 = g["origin_h"].to_numpy() / 1000
+    lo, mid, hi = (np.minimum(t0 + g[c].to_numpy(float) / 1000, top)
+                   for c in ("pred_rul_early_h", "pred_rul_h", "pred_rul_late_h"))
+    ax.fill_between(t0, lo, hi, color=BAND_BLUE, lw=0, zorder=1)
+    ax.plot(t0, mid, **dict(_look(rul_models[0], ms=2.2), mfc="white"), zorder=4)
+    k = r[r["model"] == rul_models[1]]
+    tk = k["origin_h"].to_numpy() / 1000
+    yk = tk + k["pred_rul_h"].to_numpy(float) / 1000
+    late = ~(yk < top)
+    lk = dict(_look(rul_models[1], ms=2.6), ls="none")
+    ax.plot(tk[~late], yk[~late], **lk, zorder=3)
+    ax.plot(tk[late], np.full(late.sum(), top - 0.55), **dict(lk, mfc="white"), zorder=3)
+    ax.axhline(eol, color="k", lw=0.8, zorder=2)
+    ax.text(np.ceil(eol) - 0.05, eol + 1.0, f"+{rul_threshold:.0f} mV reached", ha="right", va="bottom")
+    ax.plot([0, eol], [0, eol], color="0.35", ls=(0, (4, 2)), lw=0.7, zorder=2)
+    ax.text(8.3, 6.6, "date of the\nforecast", ha="left", va="center", linespacing=1.05)
+    ax.set_xlim(0, np.ceil(eol) + 0.2)
+    ax.set_ylim(2, top)
+    ax.xaxis.set_major_locator(MultipleLocator(4))
+    ax.yaxis.set_major_locator(MultipleLocator(4))
+    ax.set_xlabel(r"Date of the forecast (10$^3$ h)")
+    ax.set_ylabel(r"Predicted date (10$^3$ h)")
+    style.panel_label(ax, "b")
+
+    # (c) error vs horizon
     ax = fig.add_subplot(gs[1, 0])
     for m in models:
         g = scores[scores["model"] == m].sort_values("horizon_h")
@@ -235,50 +262,30 @@ def figure_forecast(series: pd.DataFrame, fan: pd.DataFrame, scores: pd.DataFram
     ax.set_xlabel("Forecast horizon (h)")
     ax.set_ylabel("Mean absolute error (mV)")
     ax.set_ylim(0, None)
-    style.panel_label(ax, "b")
+    ax.yaxis.set_major_locator(MultipleLocator(4))
+    style.panel_label(ax, "c")
+    handles, labels = ax.get_legend_handles_labels()
 
-    # (c) interval coverage
+    # (d) interval coverage
     ax = fig.add_subplot(gs[1, 1])
-    ax.plot([0.4, 1.0], [0.4, 1.0], "-", lw=0.6, color="0.6", zorder=0)
+    ax.plot([40, 100], [40, 100], "-", lw=0.6, color="0.6", zorder=0)
     for m in models:
         g = coverage[coverage["model"] == m].sort_values("nominal")
-        ax.plot(g["nominal"] * 100, g["observed"] * 100, label=m, **_look(m))
-    ax.lines[0].set_data([40, 100], [40, 100])
+        ax.plot(g["nominal"] * 100, g["observed"] * 100, **_look(m))
     ax.set_xlim(45, 95)
     ax.set_ylim(0, 100)
     ax.set_xticks([50, 80, 90])
     ax.set_xlabel("Nominal interval (%)")
     ax.set_ylabel("Observed coverage (%)")
-    style.panel_label(ax, "c")
-
-    handles, labels = fig.axes[1].get_legend_handles_labels()
-    if unseen is None:
-        fig.legend(handles, labels, loc="lower center", ncol=3, bbox_to_anchor=(0.54, 0.0), handlelength=2.2,
-                   handletextpad=0.4, columnspacing=1.0, frameon=False)
-    else:
-        fig.legend(handles, labels, loc="upper center", ncol=3, bbox_to_anchor=(0.53, (BOT - 9.0) / H),
-                   handlelength=2.2, handletextpad=0.4, columnspacing=1.0, frameon=False)
-        if unseen2 is None:
-            ax = fig.add_axes([0.10, 10.5 / H, 0.885, 30.0 / H])
-            h5, l5, hm = _unseen_forecast_panel(ax, unseen)
-            ax.legend(h5, l5, handler_map=hm, loc="lower left", ncol=2, bbox_to_anchor=(0.0, 1.01), handlelength=2.2,
-                      handletextpad=0.4, columnspacing=1.2, borderaxespad=0.0)
-            style.panel_label(ax, "d")
-        else:  # d and e side by side, one key above both
-            ax = fig.add_axes([0.10, 10.5 / H, 0.375, 30.0 / H])
-            h5, l5, hm = _unseen_forecast_panel(ax, unseen)
-            style.panel_label(ax, "d", y=1.08)
-            ax2 = fig.add_axes([0.61, 10.5 / H, 0.375, 30.0 / H])
-            _unseen_forecast_panel(ax2, unseen2, legend=False)
-            style.panel_label(ax2, "e", y=1.08)
-            fig.legend(h5, l5, handler_map=hm, loc="lower center", ncol=2, bbox_to_anchor=(0.54, 45.5 / H),
-                       handlelength=2.2, handletextpad=0.4, columnspacing=1.2, borderaxespad=0.0, frameon=False)
-    paths = style.save(fig, name)
+    style.panel_label(ax, "d")
+    fig.legend(handles, labels, loc="lower center", ncol=3, bbox_to_anchor=(0.54, 0.0), handlelength=2.2,
+               handletextpad=0.4, columnspacing=1.0, labelspacing=0.35, frameon=False)
+    paths = style.save(fig, name, folder=folder)
     return fig, paths
 
 
-def _unseen_forecast_panel(ax, u: dict, legend: bool = True):
-    """Panel d (and e) of the forecast figure: an unseen cell's rise and forecasts from one origin.
+def _unseen_forecast(ax, u: dict):
+    """Panels c and d of figure_unseen_cells: an unseen cell's rise and forecasts from one origin; returns the handles of their key.
 
     u: series (time_h, dv_mV), origin_h, own_fan and db1_fan (time_h, q05, q50, q95: Kalman fitted on the cell's
     past / Kalman with DB1's noise variances), gbm (time_h, q50: boosting trained on DB1 only), labels (dict
@@ -296,7 +303,7 @@ def _unseen_forecast_panel(ax, u: dict, legend: bool = True):
     ax.plot(ser.loc[seen, "time_h"], ser.loc[seen, "dv_mV"], "o", ms=2.2, mew=0, color=grey, zorder=4)
     own, db1 = u["own_fan"], u["db1_fan"]
     blue, orange = style.COLORS["blue"], style.COLORS["orange"]
-    ax.fill_between(own["time_h"], own["q05"], own["q95"], color="#cfe5f4", lw=0, zorder=1)
+    ax.fill_between(own["time_h"], own["q05"], own["q95"], color=BAND_BLUE, lw=0, zorder=1)
     ax.plot(own["time_h"], own["q50"], "-", lw=0.9, color=blue, zorder=3)
     ax.plot(db1["time_h"], db1["q50"], "--", lw=0.9, color=orange, zorder=3)
     for q in ("q05", "q95"):
@@ -310,17 +317,14 @@ def _unseen_forecast_panel(ax, u: dict, legend: bool = True):
     ax.xaxis.set_major_locator(MultipleLocator(u.get("xstep", 200)))
     ylo = min(-20.0, float(np.nanmin(ser["dv_mV"])) - 5.0)
     ax.set_ylim(ylo, None)
-    ax.set_xlabel(u.get("xlabel", "Time on the unseen cell DB7 (h)"))
-    ax.set_ylabel(u.get("ylabel", r"$\Delta\mathit{E}$ at 3 A cm$^{-2}$ (mV)"))
-    if u.get("title"):
-        ax.set_title(u["title"], loc="left", pad=3)
-    if not legend:
-        return None
+    ax.set_xlabel(u["xlabel"])
+    ax.set_ylabel(u.get("ylabel", r"$\Delta\mathit{V}$ at 3 A cm$^{-2}$ (mV)"))
+    ax.set_title(u["title"], loc="left", pad=3)
     handles = [
         (Line2D([], [], ls="none", marker="o", ms=2.2, mew=0, color=grey),
          Line2D([], [], ls="none", marker="o", ms=2.2, mew=0.6, mfc="white", color=grey)),
-        (Patch(color="#cfe5f4", lw=0), Line2D([], [], color=blue, lw=0.9)),
-        (Line2D([], [], color=orange, ls=":", lw=0.7), Line2D([], [], color=orange, ls="--", lw=0.9)),
+        (Line2D([], [], color=blue, lw=0.9), Patch(color=BAND_BLUE, lw=0)),
+        (Line2D([], [], color=orange, ls="--", lw=0.9), Line2D([], [], color=orange, ls=":", lw=0.7)),
         Line2D([], [], ls="none", marker="X", ms=3.2, mew=0.4, color=style.COLORS["red"]),
     ]
     labels = ["observed (filled: before the origin)", u["labels"]["own"] + " (median, 90 %)",
@@ -352,27 +356,20 @@ def _dlook(name, ms=2.6):
 
 def figure_detection(timeline: pd.DataFrame, events: pd.DataFrame, sweep: pd.DataFrame, age: pd.DataFrame,
                      sweep_detectors: list, age_detectors: list, score_label: str = "z-score / threshold",
-                     name: str = "db1_detection", unseen: dict | None = None, unseen2: dict | None = None):
-    """Figure (117 mm wide): panels a-c on DB1; panel d (DB1 detector on the unseen cell DB7) when given.
+                     name: str = "db1_detection", folder=FIGURES, strict: bool = True):
+    """Figure (117 mm wide): fault detection on DB1 (a score timeline, b detections vs false alarms, c age).
 
     timeline: time_h, ratio (score / threshold of one detector, alarm when > 1), in_window (row inside an event
     window), gap_alarm (the data-gap check fires on that row). events: typed events with win_a, win_b, unplanned.
     sweep: detector, q, detection_rate, false_alarms_per_1000h (one mode). age: detector, mode, mid_h,
-    normal_rows_flagged. unseen: see _unseen_detection_panel. unseen2: a second unseen cell (DB2), drawn as panel e beside d.
+    normal_rows_flagged. The unseen cells are in figure_unseen_cells.
     """
     from matplotlib.lines import Line2D
 
-    style.apply()
-    if unseen is None:
-        fig = style.figure("full", 130)
-        gs = fig.add_gridspec(2, 2, height_ratios=(1.0, 1.0), hspace=0.42, wspace=0.36,
-                              left=0.10, right=0.985, top=0.89, bottom=0.25)
-    else:
-        BOT = 74.0 if unseen2 is None else 82.0  # mm below panels b and c: their key, then d (e) and its key
-        H = 98.0 + BOT  # a-c keep their 130 mm layout height
-        fig = style.figure("full", H)
-        gs = fig.add_gridspec(2, 2, height_ratios=(1.0, 1.0), hspace=0.42, wspace=0.36,
-                              left=0.10, right=0.985, top=1 - 14.3 / H, bottom=BOT / H)
+    style.apply(strict=strict)
+    fig = style.figure("full", 130)
+    gs = fig.add_gridspec(2, 2, height_ratios=(1.0, 1.0), hspace=0.42, wspace=0.36,
+                          left=0.10, right=0.985, top=0.89, bottom=0.25)
 
     # (a) score timeline of one detector, with the documented events
     ax = fig.add_subplot(gs[0, :])
@@ -423,7 +420,7 @@ def figure_detection(timeline: pd.DataFrame, events: pd.DataFrame, sweep: pd.Dat
     ax.set_ylim(0, 105)
     style.panel_label(ax, "b")
 
-    # (c) false alarms vs cell age, frozen vs re-baselined
+    # (c) false alarms vs cell age, frozen vs recalibrated
     ax = fig.add_subplot(gs[1, 1])
     for dname in age_detectors:
         for mode, ls, mfc in (("frozen", "-", None), ("rebaselined", "--", "white")):
@@ -441,43 +438,10 @@ def figure_detection(timeline: pd.DataFrame, events: pd.DataFrame, sweep: pd.Dat
     handles, labels = fig.axes[1].get_legend_handles_labels()
     handles += [Line2D([], [], color="0.3", ls="-", marker="o", ms=2.6, lw=0.8),
                 Line2D([], [], color="0.3", ls="--", marker="o", mfc="white", ms=2.6, mew=0.6, lw=0.8)]
-    labels += ["frozen (fitted at 150-2,300 h)", "re-baselined every 1,000 h"]
-    if unseen is None:
-        fig.legend(handles, labels, loc="lower center", ncol=2, bbox_to_anchor=(0.54, 0.0), handlelength=2.2,
-                   handletextpad=0.4, columnspacing=2.0, frameon=False)
-    else:
-        fig.legend(handles, labels, loc="upper center", ncol=2, bbox_to_anchor=(0.54, (BOT - 9.0) / H),
-                   handlelength=2.2, handletextpad=0.4, columnspacing=2.0, frameon=False)
-        if unseen2 is None:
-            ax = fig.add_axes([0.10, 10.5 / H, 0.885, 26.0 / H])
-            _unseen_detection_panel(ax, unseen)
-            style.panel_label(ax, "d")
-        else:  # d and e side by side, same y limits (labels on d only), one key above both
-            from matplotlib.lines import Line2D as _L
-
-            yl = unseen_detection_ylim([unseen, unseen2])
-            ax = fig.add_axes([0.125, 10.5 / H, 0.41, 26.0 / H])  # y label in line with a
-            _unseen_detection_panel(ax, unseen, legend=False, ylim=yl)
-            style.panel_label(ax, "d", y=1.08)
-            ax2 = fig.add_axes([0.57, 10.5 / H, 0.415, 26.0 / H])
-            _unseen_detection_panel(ax2, unseen2, legend=False, ylim=yl)
-            ax2.set_ylabel("")
-            ax2.tick_params(axis="y", labelleft=False)
-            style.panel_label(ax2, "e", y=1.08)
-            from matplotlib.patches import Patch as _P
-
-            hh = [_L([], [], ls="none", marker="o", ms=2.0, mew=0.5, mfc="white", color="0.4"),
-                  _L([], [], ls="none", marker="s", ms=1.8, mew=0, color="k"), _P(color="0.88", lw=0)]
-            ll = [unseen["labels"]["frozen"], unseen["labels"]["recal"], unseen["labels"].get("band", "re-calibration period")]
-            for kind, (mk, mfc, lab) in EVENT_LOOK.items():
-                if kind == "characterisation":  # DB2's two kinds share the last column
-                    hh.append(_L([], [], ls="none"))
-                    ll.append("")
-                hh.append(_L([], [], ls="none", marker=mk, ms=3.2 if mk == "v" else 2.6, mew=0.6, color="k", mfc=mfc))
-                ll.append(lab)
-            fig.legend(hh, ll, loc="lower center", ncol=3, bbox_to_anchor=(0.53, 41.5 / H), handlelength=1.2,
-                       handletextpad=0.3, columnspacing=1.0, borderaxespad=0.0, frameon=False)
-    paths = style.save(fig, name)
+    labels += ["frozen (fitted at 150\u20132,300 h)", "recalibrated every 1,000 h"]
+    fig.legend(handles, labels, loc="lower center", ncol=2, bbox_to_anchor=(0.54, 0.0), handlelength=2.2,
+               handletextpad=0.4, columnspacing=2.0, frameon=False)
+    paths = style.save(fig, name, folder=folder)
     return fig, paths
 
 
@@ -485,53 +449,91 @@ EVENT_LOOK = {"unplanned": ("v", "k", "test interruption"), "undocumented": ("v"
               "characterisation": ("D", "k", "characterisation"), "logging pause": ("D", "white", "logging pause")}
 
 
-def _unseen_detection_panel(ax, u: dict, legend: bool = True, ylim: tuple | None = None):
-    """Panel d (and e) of the detection figure: score / threshold of the frozen DB1 detector and of the re-calibrated one on an
-    unseen cell.
+def _unseen_scores(ax, u: dict, ylim: tuple):
+    """Panels a and b of figure_unseen_cells: score / threshold of the frozen DB1 detector and of the recalibrated one.
 
-    u: frozen and recal (time_h, ratio, event_id), events (time_h, kind: a key of EVENT_LOOK), calib_h, labels
-    (frozen, recal); optional title, xlabel, xmax, xstep. ylim: shared limits (then the caller hides labels).
+    u: frozen and recal (time_h, ratio, event_id), events (time_h, kind: a key of EVENT_LOOK), calib_h, title, xlabel,
+    xmax, xstep, ms (marker size); mark_margins: write the highest recalibrated ratio inside the window of each
+    test interruption next to its point (event_id of the scores = event_id of the events).
     """
     ax.axvspan(0, u["calib_h"], color="0.88", lw=0, zorder=0)
-    if legend:  # a narrow side-by-side panel names the band in the shared key instead
-        ax.text(u["calib_h"] / 2, 0.06, "re-calibration\nperiod", transform=ax.get_xaxis_transform(), ha="center",
-                va="bottom")
     fr, rc = u["frozen"].sort_values("time_h"), u["recal"].sort_values("time_h")
-    if ylim is None:
-        ylim = unseen_detection_ylim([u])
     lo, ymax = ylim
-    ax.plot(fr["time_h"], np.clip(fr["ratio"], lo, None), "o", ms=u.get("ms", 2.0), mew=0.5, mfc="white", color="0.4",
-            zorder=3, label=u["labels"]["frozen"])
-    ax.plot(rc["time_h"], np.clip(rc["ratio"], lo, None), "s", ms=u.get("ms", 2.0) * 0.9, mew=0, color="k", zorder=4,
-            label=u["labels"]["recal"])
-    ax.axhline(1.0, color=style.COLORS["blue"], lw=0.8, zorder=2)  # same threshold line as in a
+    ms = u.get("ms", 2.0)
+    ax.plot(fr["time_h"], np.clip(fr["ratio"], lo, None), "o", ms=ms, mew=0.5, mfc="white", color="0.4", zorder=3)
+    ax.plot(rc["time_h"], np.clip(rc["ratio"], lo, None), "s", ms=ms * 0.9, mew=0, color="k", zorder=4)
+    ax.axhline(1.0, color=style.COLORS["blue"], lw=0.8, zorder=2)  # same threshold line as in B4a
     ax.set_yscale("log")
     ax.set_ylim(lo / 1.6, ymax * 8)  # scores at or below the floor are drawn on it, clear of the axis line
     ax.set_yticks([v for v in 10.0 ** np.arange(-3, 5) if lo <= v <= ymax])
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     ev = u["events"]
-    for kind, (mk, mfc, lab) in EVENT_LOOK.items():
+    for kind, (mk, mfc, _) in EVENT_LOOK.items():
         e = ev[ev["kind"] == kind]
         if len(e):  # pauses a row lower: some fall within a day of a stop
-            ax.plot(e["time_h"], np.full(len(e), ymax * (1.25 if kind == "logging pause" else 3.0)), mk, ms=3.2 if mk == "v" else 2.6, mew=0.6, color="k",
-                    mfc=mfc, zorder=5, label=lab)
-    ax.set_xlim(0, u.get("xmax", 1450))  # the last tick label stays inside the 117 mm width
-    ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:,.0f}"))  # 1,000 as in panel b
-    ax.xaxis.set_major_locator(MultipleLocator(u.get("xstep", 200)))
-    ax.set_xlabel(u.get("xlabel", "Time on the unseen cell DB7 (h)"))
-    ax.set_ylabel("z-score / threshold")
-    if u.get("title"):
-        ax.set_title(u["title"], loc="left", pad=3)
-    if not legend:
-        return None
-    leg = ax.legend(loc="lower left", ncol=2, bbox_to_anchor=(0.0, 1.01), handlelength=1.2, handletextpad=0.3,
-                    columnspacing=1.6, borderaxespad=0.0)
-    return leg
+            ax.plot(e["time_h"], np.full(len(e), ymax * (1.25 if kind == "logging pause" else 3.0)), mk,
+                    ms=3.2 if mk == "v" else 2.6, mew=0.6, color="k", mfc=mfc, zorder=5)
+    if u.get("mark_margins"):
+        for _, e in ev[ev["kind"] == "unplanned"].iterrows():
+            w = rc[rc["event_id"] == e["event_id"]]
+            top = w.loc[w["ratio"].idxmax()]
+            ax.annotate(f"{top['ratio']:.2f}", (top["time_h"], top["ratio"]), xytext=(top["time_h"], lo * 3.0),
+                        ha="center", va="center", zorder=6,
+                        arrowprops=dict(arrowstyle="-", lw=0.6, color="k", shrinkA=1, shrinkB=2))
+    ax.set_xlim(0, u["xmax"])  # the last tick label stays inside the 117 mm width
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:,.0f}"))
+    ax.xaxis.set_major_locator(MultipleLocator(u["xstep"]))
+    ax.set_xlabel(u["xlabel"])
+    ax.set_title(u["title"], loc="left", pad=3)
 
 
-def unseen_detection_ylim(us: list) -> tuple:
-    """Log limits that hold every score of the given panels (shared by d and e)."""
+def _scores_ylim(us: list) -> tuple:
+    """Log limits that hold every score of the given panels (shared by a and b)."""
     vals = np.concatenate([np.r_[u["frozen"]["ratio"].to_numpy(float), u["recal"]["ratio"].to_numpy(float)] for u in us])
     lo = 10 ** np.floor(np.log10(max(np.nanmin(vals), 1e-3)))
     ymax = 10 ** np.ceil(np.log10(max(np.nanmax(vals), 10)))
     return lo, ymax
+
+
+def figure_unseen_cells(scores: list, forecasts: list, name: str = "unseen_cells", folder=FIGURES, strict: bool = True):
+    """Figure (117 mm wide): the DB1 detector (a, b) and forecasts (c, d) on two cells they never saw.
+
+    scores: [DB7, DB2] dictionaries of _unseen_scores. forecasts: [DB7, DB2] dictionaries of _unseen_forecast.
+    Each row has one key, above its panels.
+    """
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    style.apply(strict=strict)
+    H = 123.0
+    fig = style.figure("full", H)
+    lefts, w = (0.105, 0.60), 0.385
+    # row 1: detector
+    yl = _scores_ylim(scores)
+    axes = []
+    for k, u in enumerate(scores):
+        ax = fig.add_axes([lefts[k], 70.5 / H, w, 34.0 / H])
+        _unseen_scores(ax, u, yl)
+        axes.append(ax)
+    axes[0].set_ylabel("z-score / threshold")
+    lab = scores[0]["labels"]
+    hh = [Line2D([], [], ls="none", marker="o", ms=2.2, mew=0.5, mfc="white", color="0.4"),
+          Line2D([], [], ls="none", marker="s", ms=2.0, mew=0, color="k"), Patch(color="0.88", lw=0)]
+    ll = [lab["frozen"], lab["recal"], lab["band"]]
+    for mk, mfc, text in EVENT_LOOK.values():
+        hh.append(Line2D([], [], ls="none", marker=mk, ms=3.2 if mk == "v" else 2.6, mew=0.6, color="k", mfc=mfc))
+        ll.append(text)
+    fig.legend(hh, ll, loc="upper center", ncol=3, bbox_to_anchor=(0.53, 1.0), handlelength=1.2, handletextpad=0.3,
+               columnspacing=1.0, labelspacing=0.35, borderaxespad=0.0, frameon=False)
+    # row 2: forecasts
+    for k, u in enumerate(forecasts):
+        ax = fig.add_axes([lefts[k], 10.5 / H, w, 37.0 / H])
+        key = _unseen_forecast(ax, u)
+        axes.append(ax)
+    fig.legend(key[0], key[1], handler_map=key[2], loc="lower center", ncol=2, bbox_to_anchor=(0.53, 50.0 / H),
+               handlelength=2.2, handletextpad=0.4, columnspacing=1.2, labelspacing=0.35, borderaxespad=0.0,
+               frameon=False)
+    for ax, letter in zip(axes, "abcd"):
+        style.panel_label(ax, letter, y=1.05)
+    paths = style.save(fig, name, folder=folder)
+    return fig, paths

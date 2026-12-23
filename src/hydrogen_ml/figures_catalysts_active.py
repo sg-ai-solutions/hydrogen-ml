@@ -94,7 +94,7 @@ def figure_active_learning(cv: pd.DataFrame, K: int, N: int, K_cheap: int | None
     axes, drawn = [], {}
     specs = [("hits", K, "Hits found ($\\mathit{E}_\\mathrm{N}$ in the window)")]
     if two:
-        specs.append(("cheap_hits", K_cheap, "Cheap hits found"))  # no platinum-group metal, Re, Au or Ag
+        specs.append(("cheap_hits", K_cheap, "Hits without precious metals"))  # no platinum-group metal, Re, Au or Ag
     for i, (col, k, ylab) in enumerate(specs):
         ax = fig.add_axes([left + i * (w + gap), bottom_mm / H, w, 1 - (top_mm + bottom_mm) / H])
         drawn[col] = _panel(ax, cv, col, k, N, strategies, budget, band_style)

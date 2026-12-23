@@ -18,7 +18,7 @@ from hydrogen_ml import figures_monitoring_schemes as SB  # noqa: E402
 from hydrogen_ml import style  # noqa: E402
 
 FIGURES = {"discovery_loop": SA.figure_discovery_loop, "model_families": SA.figure_model_families,
-           "mechanism_signal": SB.figure_mechanism_signal, "method_families": SB.figure_method_families}
+           "mechanism_signal": SB.figure_mechanism_signal}
 TNR_METRICS = {"Times New Roman", "Liberation Serif"}
 
 
@@ -56,31 +56,26 @@ def test_a1_names_both_error_entries():
     texts = _texts(fig)
     plt.close(fig)
     for title in ("Data", "Model", "Candidates", "DFT or experiment", "Leakage",
-                  "Label noise"):
+                  "Label error"):
         assert title in texts
 
 
-@pytest.mark.parametrize("make, families, band, mark", [
-    (SA.figure_model_families, SA.ADSORPTION_FAMILIES, SA.ADSORPTION_OUR_DATA, SA.MPTRJ_SIZE),
-    (SB.figure_method_families, SB.MONITORING_FAMILIES, SB.MONITORING_OUR_DATA, None),
-])
-def test_family_charts_draw_every_family_and_the_band(make, families, band, mark):
-    fig, _ = make(strict=False, save=False)
+def test_model_families_draws_every_family_the_band_and_the_mark():
+    fig, _ = SA.figure_model_families(strict=False, save=False)
     ax = fig.axes[0]
     bars = [p for p in ax.patches if isinstance(p, FancyBboxPatch)]
-    assert len(bars) == len(families)
+    assert len(bars) == len(SA.ADSORPTION_FAMILIES)
     x0, x1 = ax.get_xlim()
-    for bar, (label, (lo, hi)) in zip(bars, families):
+    for bar, (label, (lo, hi)) in zip(bars, SA.ADSORPTION_FAMILIES):
         assert bar.get_x() == pytest.approx(lo) and bar.get_x() + bar.get_width() == pytest.approx(hi)
         assert x0 < lo < hi < x1
         assert label in _texts(fig)
     span = [p for p in ax.patches if not isinstance(p, FancyBboxPatch)][0]  # axvspan
-    assert span.get_x() == pytest.approx(np.log10(band[0]))
-    assert span.get_x() + span.get_width() == pytest.approx(np.log10(band[1]))
-    if mark is not None:  # the dashed mark must not cross the bottom bar
-        assert families[0][1][1] < np.log10(mark)
-        dashed = [ln for ln in ax.lines if ln.get_linestyle() not in ("-", "None")]
-        assert len(dashed) == 1 and dashed[0].get_xdata()[0] == pytest.approx(np.log10(mark))
+    assert span.get_x() == pytest.approx(np.log10(SA.ADSORPTION_OUR_DATA[0]))
+    assert span.get_x() + span.get_width() == pytest.approx(np.log10(SA.ADSORPTION_OUR_DATA[1]))
+    assert SA.ADSORPTION_FAMILIES[0][1][1] < np.log10(SA.MPTRJ_SIZE)  # the dashed mark must not cross the bottom bar
+    dashed = [ln for ln in ax.lines if ln.get_linestyle() not in ("-", "None")]
+    assert len(dashed) == 1 and dashed[0].get_xdata()[0] == pytest.approx(np.log10(SA.MPTRJ_SIZE))
     plt.close(fig)
 
 
