@@ -194,8 +194,8 @@ def best_sites(sites: pd.DataFrame) -> pd.DataFrame:
 
 
 def near_duplicate_sites(sites: pd.DataFrame, tol: float = 0.01) -> pd.DataFrame:
-    """Per (adsorbate, surface): number of site pairs whose energies differ by less than tol eV (sites that
-    relaxed to the same minimum)."""
+    """Per (adsorbate, surface): number of consecutive gaps below tol eV between the sorted site energies (sites that
+    relaxed to the same minimum; three such sites count 2)."""
     def count(e):
         e = np.sort(np.asarray(e))
         return int((np.diff(e) < tol).sum())

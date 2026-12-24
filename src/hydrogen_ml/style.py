@@ -13,13 +13,11 @@ from functools import lru_cache
 from pathlib import Path
 
 import matplotlib
+import matplotlib.font_manager as fm
+import matplotlib.pyplot as plt
 from fontTools.ttLib import TTFont
 
-matplotlib.use("Agg")
-import matplotlib.font_manager as fm  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
-
-from .paths import FIGURES  # noqa: E402
+from .paths import FIGURES
 
 FONT = "Times New Roman"
 FONT_SIZE = 8.0  # pt, for every text element (labels, ticks, legends, panel letters)

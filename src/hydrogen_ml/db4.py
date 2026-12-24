@@ -21,8 +21,8 @@ What Loadcycle_data.zip holds (checked against the data):
 - The test was stopped on purpose after 200 cycles. There is no failure, so no true remaining life to score.
 
 The module asks (1) how well simple models forecast the mean cell voltage at 504 A, from past data only, and (2) what
-happens when a model gets the cell voltages of the same moment as inputs, as published models of the PHM 2014
-fuel-cell benchmark do (Wang et al. 2020 feed the five cell voltages of the hour whose stack voltage they predict).
+happens when a model gets the cell voltages of the same moment as inputs, as some published models do
+(Wang et al. 2020 feed the five cell voltages of the hour whose stack voltage they predict).
 """
 
 from __future__ import annotations

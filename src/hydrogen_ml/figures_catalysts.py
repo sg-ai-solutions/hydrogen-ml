@@ -9,14 +9,15 @@ atomic N reference, stronger bond = larger Q) are placed on that scale with the 
 What is data and what is drawn (no invented volcano points):
 - exact: the x positions of the Hansgen metals (Table 1 converted with c), the peak position (134 kcal/mol, their
   Fig. 1 caption, converted with c), the window -1.0 to 0.0 eV (the converted peak, -0.50 eV, +/- 0.5 eV,
-  `norskov_2009_computational`, p. 3, rounded to 0.1 eV: da1_bench.OPTIMUM_WINDOW, used by every DA1 analysis), the
+  our pick: twice the full width of about 0.5 eV that `norskov_2009_computational`, p. 3, gives for methanation;
+  rounded to 0.1 eV: da1_bench.OPTIMUM_WINDOW, used by every DA1 analysis), the
   histogram of DA1 lowest-site E_N with moved sites dropped (column E_min_kept of lowest_sites_flags.csv), the
   DA1 pure-metal values of Ru, Co and Fe;
 - schematic: the volcano curve. Two straight branches of log(activity) meeting at the peak, drawn only over the
   range of Hansgen's Fig. 1 (Q_N(0) = 100 to 160 kcal/mol). The slopes were chosen by eye to show the asymmetry of
   their Fig. 1 (steeper on the weak-binding side, where NH2 dehydrogenation limits the rate, p. 486); they are not
   digitised values, and the y axis carries no numbers. The Hansgen circles were not digitised: reading
-  conversions off a log axis would add a reading error to a model output that the figure does not need, and a redrawn data figure would need the publisher's permission.
+  conversions off a log axis would add a reading error to a model output that the figure does not need.
 """
 
 from __future__ import annotations

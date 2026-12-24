@@ -23,7 +23,6 @@ Uses the reader in `hydrogen_ml.da1`. Four checks, each a function:
 
 from __future__ import annotations
 
-from itertools import product
 
 import numpy as np
 import pandas as pd
@@ -39,7 +38,9 @@ KCAL_TO_EV = 0.0433641  # 1 kcal/mol in eV
 HANSGEN_QN0 = {"Pd": 110.1, "Pt": 107.4, "Ir": 117.3, "Ni": 122.3, "Rh": 125.4, "Co": 125.4, "Ru": 141.6,
                "Re": 152.0, "Mo": 154.3}
 HANSGEN_PEAK_KCAL = 134.0  # volcano maximum, Hansgen 2010 Fig. 1 caption
-WINDOW_HALF = 0.5  # eV, half-width of the "near the optimum" window (our pick, after Norskov et al. 2009)
+# eV, half-width of the "near the optimum" window (our pick: twice the full width of about 0.5 eV that Norskov et al.
+# 2009, p. 3, give for another reaction, methanation)
+WINDOW_HALF = 0.5
 
 
 def _rotation(theta: float, mirror: bool) -> np.ndarray:

@@ -45,13 +45,13 @@ def test_one_font_and_printable_eps(made, tmp_path):
 def test_printed_width_fits_the_text_width(made):
     _, fig = made
     if not style.used_fonts(fig) <= TNR_METRICS:
-        pytest.skip("width depends on the font; checked with Times New Roman on the PC")
+        pytest.skip("width depends on the font; needs Times New Roman or Liberation Serif")
     w, h = style.printed_size_mm(fig)
     assert w <= style.WIDTH_MM["full"] + 0.5
-    assert h <= 190.0  # under the SNmono text height
+    assert h <= 190.0  # fits on one page
 
 
-def test_a1_names_both_error_entries():
+def test_discovery_loop_names_both_error_entries():
     fig, _ = SA.figure_discovery_loop(strict=False, save=False)
     texts = _texts(fig)
     plt.close(fig)
@@ -79,7 +79,7 @@ def test_model_families_draws_every_family_the_band_and_the_mark():
     plt.close(fig)
 
 
-def test_b2_grid_is_complete_and_dots_match_the_table():
+def test_mechanism_grid_is_complete_and_dots_match_the_table():
     allowed = {"", "main", "also", "K", "O", "M", "O, K", "O, M"}
     n_main = n_also = 0
     for _, rows in SB.MECHANISM_GROUPS:

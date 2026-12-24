@@ -23,17 +23,56 @@ uv run pytest
 
 The tests use small synthetic data only; no dataset is needed to run them.
 
+## Use
+
+```python
+import numpy as np, pandas as pd
+from sklearn.linear_model import Ridge
+from hydrogen_ml import checklist as C, db3
+
+# leakage checks on any table, no download needed
+rng = np.random.default_rng(0)
+X = pd.DataFrame(rng.normal(size=(200, 4)), columns=list("abcd"))
+y = 2 * X["a"] + rng.normal(0, 0.1, 200)
+groups, idx = np.repeat(np.arange(50), 4), np.arange(200)
+folds = [(idx[groups % 5 != k], idx[groups % 5 == k]) for k in range(5)]
+print(C.checklist_table([C.test_set_disjoint(folds), C.groups_across_split(groups, folds),
+                         C.duplicate_labels(X, y, folds), C.y_randomisation(Ridge, X, y, folds)]))
+
+# polarisation curves of DB3 (a 3.7 MB download, see Datasets)
+print(db3.pc_table().head())
+```
+
+Each module opens with a docstring that says what it reads, what it computes and which paper it follows. A good order:
+`da1`, `da1_labels`, `da1_bench` (catalysts) and `db1`, `db1_health`, `db1_detect`, `db1_rul`, `transfer` (monitoring).
+
+Figures use Times New Roman; pass `strict=False` to a figure function to draw with another serif font.
+
 ## Datasets
 
-The data are not included. Download each one from its DOI and unpack it under `data/raw/<folder>`
-(DB4 and DB5 stay zipped, as downloaded); the readers (`hydrogen_ml.da1`, `hydrogen_ml.db1`, ...) document the files they expect. Processed tables are
-written to `data/processed/` and figures to `figures/`.
+The data are not included. Download the files below from their source and place them under `data/raw/` with exactly
+these paths. Leave the `.gz`, `.tar` and `.zip` files packed, except where the list says to unpack.
+
+- DA1: `DA1-mamun2019-catbench/MamunHighT2019_adsorption.json`
+- DA2: `DA2-oc22/oc22_metadata.pkl` and `DA2-oc22/is2res_total_train_val_test_lmdbs.tar.gz`
+- DA3: `DA3-oc20/1.tar`, `74.tar`, `77.tar`, `oc20_data_mapping.pkl` and `mapping_adslab_slab.pkl`
+- DB1: `DB1-pemwe-hannover/Electrochemical_data.csv.gz`
+- DB2: `DB2-ripple-mendeley/PEM_ripple_degradation_data/`: unpack `PEM_ripple_degradation_data.zip` inside this folder
+- DB3: `DB3-ast-pemfc-zenodo/DataSet/`: unpack `DataSet.zip` inside this folder
+- DB4: `DB4-realhyfc-stack/Loadcycle_data.zip` (one of the files of the record)
+- DB5: `DB5-ucl-fault-responses/AC Voltage Responses.zip`
+- DB6: `DB6-juelich-dynamic-wind/`: `AWE_dyn_wind_no_interruption.csv`, `AWE_dyn_wind_interruption.csv`,
+  `PEM_dyn_wind_data.csv`, `PEM_recorded_data.csv` and `AWE_recorded_curves.csv`
+- DB7: `DB7-luh-ast-1402h/PEMWE_single_cell_AST_1402h.csv`
+
+Processed tables are written to `data/processed/` and figures to `figures/`. If you do not work in a clone of this
+repository, set the environment variable `HYDROGEN_ML_ROOT` to the folder that holds `data/`.
 
 | Id  | Content | Source (DOI) | Licence | Folder under `data/raw/` |
 |-----|---------|--------------|---------|--------------------------|
 | DA1 | Mamun et al. 2019 bimetallic alloy adsorption energies, CatBench copy | 10.5281/zenodo.17157086 | CC BY 4.0 | `DA1-mamun2019-catbench` |
-| DA2 | Open Catalyst 2022 (OC22), metadata only | fairchem documentation | CC BY 4.0 | `DA2-oc22` |
-| DA3 | Open Catalyst 2020 (OC20), *H, *N and *NH trajectories | fairchem documentation | CC BY 4.0 | `DA3-oc20` |
+| DA2 | Open Catalyst 2022 (OC22), metadata only | [fairchem documentation](https://github.com/facebookresearch/fairchem/blob/main/docs/catalysts/datasets/oc22.md) | CC BY 4.0 | `DA2-oc22` |
+| DA3 | Open Catalyst 2020 (OC20), *H, *N and *NH trajectories | [fairchem documentation](https://github.com/facebookresearch/fairchem/blob/main/docs/catalysts/datasets/oc20.md) | CC BY 4.0 | `DA3-oc20` |
 | DB1 | PEM water electrolysis single cell, more than 20,000 h | 10.5281/zenodo.23990114 | CC BY 4.0 | `DB1-pemwe-hannover` |
 | DB2 | PEM electrolysis cells under current ripple, 1,000 h | 10.17632/93jz2rgy4d.2 | CC BY 4.0 | `DB2-ripple-mendeley` |
 | DB3 | Two 24-cell PEM fuel-cell stacks, WLTC-based stress test | 10.5281/zenodo.13166135 | CC BY 4.0 | `DB3-ast-pemfc-zenodo` |

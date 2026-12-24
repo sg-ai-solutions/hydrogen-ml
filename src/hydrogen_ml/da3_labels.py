@@ -57,7 +57,6 @@ NH_SPLIT_TOL = 1.3  # A, N-H longer than this (as DA1, our pick; gas-phase NH is
 SLAB_MOVED_TOL = 1.0  # A, largest free slab atom displacement over the relaxation (our pick)
 
 ADS_IDS = tuple(D3.TARS)  # 1 *H, 74 *NH, 77 *N
-SHORT = {1: "H", 74: "NH", 77: "N"}  # file-name suffixes and DA1 names
 SPIN_METALS = frozenset({"Fe", "Co", "Ni", "Mn"})  # magnetic in reality; OC20 has no spin at all
 # The 37 metals of the Mamun 2019 design (DA1), read from the keys of MamunHighT2019_adsorption.json.
 DA1_METALS = ("Ag", "Al", "Au", "Bi", "Cd", "Co", "Cr", "Cu", "Fe", "Ga", "Hf", "Hg", "In", "Ir", "La", "Mn", "Mo",

@@ -155,3 +155,12 @@ def test_active_learning_figure_runs(runs, pool, band_style, tmp_path):
     fig1, _ = FA.figure_active_learning(cv, pool.n_hits, pool.n_candidates, budget=BUDGET, strict=False, save=False)
     assert len(fig1.axes) == 1
     plt.close(fig1)
+
+
+def test_the_seed_reaches_the_models(monkeypatch):
+    seen = []
+    monkeypatch.setattr(A, "rf_predict", lambda X, y, Xc, seed: seen.append(seed) or (np.zeros(len(Xc)), np.ones(len(Xc))))
+    pool = _pool()
+    for seed in (0, 7):
+        A.run_search(pool, "greedy", 2, n_init=20, batch=10, budget=30, seed=seed)
+    assert seen == [2001, 702001]

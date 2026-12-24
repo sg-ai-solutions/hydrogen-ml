@@ -159,3 +159,10 @@ def test_readers_check_columns(tmp_path):
     pd.DataFrame({"Unix Timestamp / s": [0.0, 5.0]}).to_csv(q, index=False)
     with pytest.raises(ValueError):
         db6.read_pem(2, root=tmp_path)
+
+
+def test_no_trigger_point_inside_a_recording_gap():
+    t = np.r_[np.arange(0.0, 1.0, 0.1), np.arange(5.0, 6.0, 0.1)]  # nothing recorded between 0.9 and 5 h
+    j = np.where(t < 1.0, 0.0, 1.0)
+    tz, _ = db6.trigger_points(t, 1.0 + j, j, 0.5)
+    assert len(tz) == 0

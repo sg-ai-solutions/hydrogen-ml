@@ -37,3 +37,18 @@ def test_code_is_refused(tmp_path):
     p = tmp_path / "evil.pkl"
     p.write_bytes(data)
     assert any("system" in g for g in SP.globals_in(p))
+
+
+def test_globals_in_names_what_the_pickle_would_look_up(tmp_path):
+    p = tmp_path / "plain.pkl"
+    p.write_bytes(pickle.dumps({"a": np.arange(3), "b": [np.arange(2.0), np.float64(1.0)]}))
+    got = set(SP.globals_in(p))
+    assert got and got <= {f"{m}.{n}" for m, n in SP.ALLOWED}
+
+    class Bad:
+        def __reduce__(self):
+            return os.system, ("exit 0",)
+
+    q = tmp_path / "bad.pkl"
+    q.write_bytes(pickle.dumps(Bad()))
+    assert set(SP.globals_in(q)) == {f"{os.system.__module__}.system"}

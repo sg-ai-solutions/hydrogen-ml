@@ -21,7 +21,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .db1 import POL_CURRENTS, REGIME_CHANGE_H, events_table, linear_rate_uV_h
+from .db1 import CELL_AREA_CM2, POL_CURRENTS, REGIME_CHANGE_H, events_table, linear_rate_uV_h
 
 BREAK_IN_H = 150.0
 RECOVERY_H = 8.0
@@ -222,7 +222,7 @@ def curve_indicators(pol: pd.DataFrame, geis: pd.DataFrame, curves: pd.DataFrame
     """Health indicators for every curve: V at fixed j, HFR at fixed j, and the fit parameters."""
     keys = ["loop", "technique", "cycle"]
     p = pol.merge(geis[keys + ["j_set", "hfr_ohm"]], on=keys + ["j_set"], how="left")
-    p["hfr_ohm_cm2"] = p["hfr_ohm"] * 4.0
+    p["hfr_ohm_cm2"] = p["hfr_ohm"] * CELL_AREA_CM2
     # where a GEIS is missing, use the curve median HFR
     p["hfr_ohm_cm2"] = p["hfr_ohm_cm2"].fillna(p.groupby(keys)["hfr_ohm_cm2"].transform("median"))
     rows = []

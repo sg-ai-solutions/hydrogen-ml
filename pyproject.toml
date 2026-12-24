@@ -14,8 +14,8 @@ dependencies = [
     "openpyxl>=3.1",
     "scipy>=1.11",
     "scikit-learn>=1.5",
-    "matplotlib>=3.8",
-    "threadpoolctl>=3.8.0",
+    "matplotlib>=3.10",
+    "fonttools>=4.50",
 ]
 
 [dependency-groups]

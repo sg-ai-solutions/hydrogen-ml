@@ -9,6 +9,9 @@ and no temperature column.
 Detector: robust z-score on trailing residuals (value minus the median of the previous 100 h), fitted on DB1
 healthy curves (150-2,300 h, as in `db1_detect`). On DB7 it runs either frozen (DB1 centre, scale and threshold) or
 re-calibrated on DB7's own first `calib_h` hours.
+A second residual, the value minus a line fitted to the previous 150 h (`trend_residuals`), was added after the first
+one had flagged nearly every normal DB7 curve. It was chosen with knowledge of the test cell, so its results are
+optimistic.
 
 Forecast: the `db1_rul` protocol on one point per DB7 block (the third curve of the first set, like DB1's
 technique 3, cycle 2), with models fitted on DB7's own past only, plus two DB1 transfers: the Kalman filter
@@ -150,7 +153,8 @@ def _x(d: pd.DataFrame, cols=CURVE_FEATURES) -> np.ndarray:
 
 
 def fit_detector(d: pd.DataFrame, labels: np.ndarray, window: tuple, q: float = 0.99, cols=CURVE_FEATURES):
-    """ResidualZ fitted on normal rows inside window; threshold = q-quantile of its own training scores."""
+    """ResidualZ fitted on normal rows inside window; threshold = q-quantile of its own training scores. With few
+    training rows (28 curves on DB7) the 99 % quantile is almost the largest training score."""
     X = _x(d, cols)
     t = d["time_h"].to_numpy(float)
     tr = np.isfinite(X).all(axis=1) & (labels < 0) & (t >= window[0]) & (t < window[1])

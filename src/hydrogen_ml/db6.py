@@ -133,9 +133,11 @@ def clean(df: pd.DataFrame, clean_after_h: float = CLEAN_AFTER_H) -> tuple[pd.Da
 # --------------------------------------------------------------------------------------------------- trigger
 
 def trigger_points(time_h: np.ndarray, voltage: np.ndarray, j: np.ndarray, level: float) -> tuple[np.ndarray, np.ndarray]:
-    """Times where j crosses level (linear interpolation between samples) and the voltage interpolated there."""
+    """Times where j crosses level (linear interpolation between samples) and the voltage interpolated there.
+    A crossing between two samples more than ten sampling steps apart is left out: nothing was recorded there."""
     t, v, j = (np.asarray(a, float) for a in (time_h, voltage, j))
     k = np.where(np.diff(np.signbit(j - level)))[0]
+    k = k[t[k + 1] - t[k] <= 10 * np.median(np.diff(t))]
     x0, x1, y0, y1 = t[k], t[k + 1], j[k] - level, j[k + 1] - level
     tz = (x0 * y1 - x1 * y0) / (y1 - y0)
     vz = (v[k + 1] - v[k]) / (x1 - x0) * (tz - x0) + v[k]

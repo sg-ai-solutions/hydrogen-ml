@@ -111,7 +111,7 @@ def test_threshold_crossed_twice_is_reported():
     t = np.arange(0, 3000, 50.0)
     y = np.where((t >= 1000) & (t < 1500), 10.0, 0.0) + np.where(t >= 2000, 10.0, 0.0)
     c = R.threshold_crossings(t, y, 5.0, k=3)
-    assert c["eol_h"] == pytest.approx(1050.0)  # trailing median of 3: two of 950, 1000, 1050 h are above
+    assert c["eol_h"] == pytest.approx(1000.0)  # centred median of 3: two of 950, 1000, 1050 h are above
     assert len(c["up_h"]) == 2 and len(c["down_h"]) == 1
 
 
@@ -151,3 +151,48 @@ def test_split_date_range_has_one_block_per_date():
     got = out[out["split_h"] == 6000.0].reset_index(drop=True)
     assert set(out["split_h"]) == {5000.0, 6000.0} and len(got) == len(one)
     assert np.allclose(got["model_r2"], one["model_r2"])
+
+
+def test_persistence_gives_its_level_before_it_can_give_an_interval():
+    m = R.Persistence().fit(np.arange(4) * 50.0, [0.0, 1.0, 2.0, 3.0])
+    q = m.predict([200.0])[0]
+    assert np.isfinite(q[R.QUANTILES == 0.5]).all() and np.isnan(q[R.QUANTILES != 0.5]).all()
+    fc = pd.DataFrame([{"model": "persistence", "origin_h": 150.0, "horizon_h": 50.0, "target_mV": 4.0,
+                        **{f"q{int(round(p * 100)):02d}": v for p, v in zip(R.QUANTILES, q)}}])
+    s = R.score(fc).iloc[0]
+    assert s["n"] == 1 and s["mae_mV"] == pytest.approx(4.0 - q[R.QUANTILES == 0.5][0])
+    assert np.isnan(s["cover_90"])  # no interval: neither a hit nor a miss
+    assert R.coverage_curve(fc).empty
+
+
+def _forecasts():
+    """Two models at three origins, a third one that starts late; errors 1, 2 and 3 mV."""
+    rows = []
+    for name, err, first in (("a", 1.0, 0), ("persistence", 2.0, 0), ("late", 3.0, 1)):
+        for k in range(first, 3):
+            rows.append({"model": name, "origin_h": 500.0 * k, "horizon_h": 100, "target_mV": 10.0,
+                         **{f"q{int(round(p * 100)):02d}": 10.0 + err + 4 * (p - 0.5) for p in R.QUANTILES}})
+    return pd.DataFrame(rows)
+
+
+def test_common_set_keeps_the_origins_of_every_model():
+    fc = _forecasts()
+    assert len(R.common_set(fc)) == 6 and len(R.common_set(fc, without=("late",))) == 6
+    assert set(R.common_set(fc)["origin_h"]) == {500.0, 1000.0}
+    assert set(R.common_set(fc, without=("late",))["model"]) == {"a", "persistence"}
+
+
+def test_paired_difference_and_bootstrap_on_constant_errors():
+    d = R.paired_difference(_forecasts(), n_boot=50).set_index("model")
+    assert d.loc["a", ["diff_mV", "lo_mV", "hi_mV"]].tolist() == pytest.approx([-1.0, -1.0, -1.0])
+    assert d.loc["a", "n_better"] == 2 and d.loc["late", "n_better"] == 0
+    b = R.bootstrap_mae(_forecasts(), n_boot=50).set_index("model")
+    assert b.loc["late", "mae_lo_mV"] == pytest.approx(3.0) and b.loc["late", "mae_hi_mV"] == pytest.approx(3.0)
+
+
+def test_rul_summary_counts_a_threshold_never_reached_as_an_infinite_error():
+    rul = pd.DataFrame({"model": "m", "threshold_mV": 25.0, "rel_error": [0.1, np.inf, np.inf],
+                        "pred_rul_h": [110.0, np.inf, np.inf], "within_alpha": [True, False, False], "in_band": False})
+    s = R.rul_summary(rul).iloc[0]
+    assert s["n"] == 3 and s["median_abs_rel_error"] == np.inf
+    assert s["share_never"] == pytest.approx(2 / 3) and s["alpha_lambda_acc"] == pytest.approx(1 / 3)

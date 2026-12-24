@@ -26,7 +26,7 @@ def _sci(label: str, x: float) -> str:
 def figure_signal_to_features(curves_ind: pd.DataFrame, loop_rows: pd.DataFrame, loop_id: int, one_curve: pd.DataFrame,
                               one_fit: dict, holds: pd.DataFrame, envelope: pd.DataFrame, trend_lines: list,
                               events: pd.DataFrame, transition: tuple = (13608.0, 15136.0),
-                              name: str = "db1_signal_to_features"):
+                              name: str = "db1_signal_to_features", strict: bool = True):
     """Figure (117 mm wide): a whole record, b one loop segmented, c one curve with its fit, d health indicator.
 
     Readable in black and white: open vs filled markers and long vs short event ticks (a), circles vs squares and
@@ -37,7 +37,7 @@ def figure_signal_to_features(curves_ind: pd.DataFrame, loop_rows: pd.DataFrame,
     holds: cleaned holds with j_80 and `use`. envelope: reversible_split output (start/end).
     trend_lines: list of (t, y) of the piecewise fits on the envelope (one per regime).
     """
-    style.apply()
+    style.apply(strict=strict)
     fig = style.figure("full", 120)  # full text width, 117 mm
     gs = fig.add_gridspec(2, 2, hspace=0.36, wspace=0.42, left=0.115, right=0.985, top=0.955, bottom=0.075)
 
@@ -530,10 +530,10 @@ def figure_unseen_cells(scores: list, forecasts: list, name: str = "unseen_cells
         ax = fig.add_axes([lefts[k], 10.5 / H, w, 37.0 / H])
         key = _unseen_forecast(ax, u)
         axes.append(ax)
-    fig.legend(key[0], key[1], handler_map=key[2], loc="lower center", ncol=2, bbox_to_anchor=(0.53, 50.0 / H),
+    fig.legend(key[0], key[1], handler_map=key[2], loc="lower center", ncol=2, bbox_to_anchor=(0.53, 52.0 / H),
                handlelength=2.2, handletextpad=0.4, columnspacing=1.2, labelspacing=0.35, borderaxespad=0.0,
                frameon=False)
     for ax, letter in zip(axes, "abcd"):
-        style.panel_label(ax, letter, y=1.05)
+        style.panel_label(ax, letter)
     paths = style.save(fig, name, folder=folder)
     return fig, paths

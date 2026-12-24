@@ -42,9 +42,9 @@ from sklearn.preprocessing import StandardScaler
 from . import da1 as D1
 
 # --- elemental properties --------------------------------------------------------------------------------------
-# Z, group (IUPAC 1-18) and period are exact. chi: Pauling electronegativity as tabulated in the CRC Handbook of
-# Chemistry and Physics (values of Allred 1961, J. Inorg. Nucl. Chem. 17, 215); for Sn, Tl and Pb, which have one value
-# per oxidation state, the single value of the usual periodic table is used (Sn 1.96, Tl 1.62, Pb 2.33).
+# Z, group (IUPAC 1-18) and period are exact. chi: Pauling electronegativity, values of the usual periodic
+# table (most from Allred 1961, J. Inorg. Nucl. Chem. 17, 215). They differ from the CRC Handbook of Chemistry and
+# Physics for Tc, W, Pt, Au, Hg, Tl, Pb and Bi.
 # n_d: d electrons of the free atom in its ground-state configuration (NIST Atomic Spectra Database), e.g. Cr 3d5 4s1,
 # Pd 4d10, Pt 5d9 6s1, Al 0, filled d shell = 10 for Zn to Bi. Atomic and metallic radii are left out: we did not
 # have one source we trust for all 37 metals.
@@ -196,8 +196,8 @@ class NScaling:
         return np.where(np.isfinite(x), self.a + self.b * np.nan_to_num(x), self.m)
 
 
-# Fixed hyperparameters, no inner tuning for the trees (our pick: sane defaults sized for the 10-fold-slower author's
-# PC); ridge chooses its penalty by efficient leave-one-out CV inside the training set (RidgeCV), which is nested.
+# Fixed hyperparameters, no inner tuning for the trees (our pick: common defaults, small enough for a
+# laptop); ridge chooses its penalty by efficient leave-one-out CV inside the training set (RidgeCV), which is nested.
 RF_PARAMS = dict(n_estimators=100, min_samples_leaf=2, max_features=0.5, n_jobs=1)
 GBM_PARAMS = dict(max_iter=200, learning_rate=0.08, max_leaf_nodes=15, min_samples_leaf=10, l2_regularization=1.0,
                   early_stopping=False)

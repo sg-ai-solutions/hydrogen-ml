@@ -78,7 +78,7 @@ ADSORPTION_FAMILIES = [
 ]
 # The only measured numbers of this figure: the sizes of our two E_N targets and of MPtrj
 ADSORPTION_OUR_DATA = (1733, 11067)  # E_N labels of the benchmarks on DA1 and on DA3 (da1_bench, da3_bench)
-MPTRJ_SIZE = 1.6e6  # MPtrj, training set of MACE-MP-0 (yuan_2026_foundation; batatia_2025_foundation)
+MPTRJ_SIZE = 1.6e6  # MPtrj, training set of MACE-MP-0 (yuan_2026_foundation; batatia_2025_foundation: about 1.5 million)
 
 
 def figure_model_families(name: str = "model_families", folder: Path | str = FIGURES, strict: bool = True,

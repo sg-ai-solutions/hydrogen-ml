@@ -142,3 +142,18 @@ def test_chance_detections_follow_the_false_alarm_rate():
     assert c["n_events"] == 2 and c["mean_hits"] == 2.0 and c["p_at_least"](2) == 1.0
     some, _ev = _chance_case(0.01)  # 25 rows per window, 1 % alarms: a window is hit with p = 1 - 0.99^25 = 0.22
     assert D.chance_detections(some, _ev, 0.99)["mean_hits"] == pytest.approx(2 * 0.22, abs=0.15)
+
+
+def test_chance_detections_stop_when_no_stretch_is_free_of_events():
+    run, ev = _chance_case(0.01)
+    run["event_id"] = np.where(np.arange(len(run)) % 10 == 0, 0, -1)  # an event row every 20 h, windows of 50 h
+    with pytest.raises(ValueError, match="no stretch"):
+        D.chance_detections(run, ev, 0.99, n_draws=20)
+
+
+def test_a_skipped_refit_keeps_the_window_of_the_model_in_use():
+    d = D.trailing_residuals(_holds(n_loops=100))
+    lab = np.where((d["time_h"] >= 2300) & (d["time_h"] < 3300), 0, -1)  # no normal row in the first test block
+    run = D.run_detector(d, lab, lambda: D.ResidualZ("residual"), "rebaselined")
+    second = run[(run["time_h"] >= 3300) & (run["time_h"] < 4300)]
+    assert (second["fit_to_h"] == 2300.0).all()

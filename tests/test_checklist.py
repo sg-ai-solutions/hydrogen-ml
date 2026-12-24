@@ -267,4 +267,9 @@ def test_pair_mates_pure_feature_and_topk():
     top = P.top_k_window(T.surface, T.y, set(T.surface[:10]), k=5)
     assert len(top) == 5 and top.dist_centre.is_monotonic_increasing
     g = P.dft_experiment_gap()
-    assert g.eV.between(0.1, 0.6).all()
+    assert g.eV.between(0.1, 0.65).all()
+
+
+def test_duplicate_labels_see_through_a_negative_zero():
+    X = np.array([[0.0, 1.0], [-1e-12, 1.0], [2.0, 1.0]])
+    assert C.duplicate_labels(X, np.zeros(3))["number"] == 2

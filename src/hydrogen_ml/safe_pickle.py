@@ -50,10 +50,17 @@ def globals_in(path: Path) -> Counter:
     """Names of the globals a pickle would look up, read from its opcodes without loading it."""
     seen: Counter = Counter()
     strings: list[str] = []
+    memo: dict[int, str] = {}  # strings that the pickle stores once and calls back by number
     with open(path, "rb") as f:
         for op, arg, _ in pickletools.genops(f):
             if op.name in ("SHORT_BINUNICODE", "BINUNICODE", "UNICODE", "BINUNICODE8"):
                 strings = (strings + [arg])[-2:]
+            elif op.name == "MEMOIZE":
+                memo[len(memo)] = strings[-1] if strings else "?"
+            elif op.name in ("PUT", "BINPUT", "LONG_BINPUT"):
+                memo[int(arg)] = strings[-1] if strings else "?"
+            elif op.name in ("GET", "BINGET", "LONG_BINGET"):
+                strings = (strings + [memo.get(int(arg), "?")])[-2:]
             elif op.name == "GLOBAL":
                 seen[arg.replace(" ", ".")] += 1
             elif op.name == "STACK_GLOBAL":

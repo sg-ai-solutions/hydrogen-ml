@@ -177,3 +177,8 @@ def test_area_from_paper_ratio():
     assert a["ratio_cm2"].to_numpy() == pytest.approx(200.0)
     miss = db3.area_from_paper(pd.DataFrame(rows[2:]))
     assert miss["ours_mohm"].isna().sum() == 2
+
+
+def test_list_files_says_when_the_folder_is_empty(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        db3.list_files(tmp_path)

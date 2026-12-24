@@ -277,10 +277,11 @@ def run_detector(d: pd.DataFrame, labels: np.ndarray, make, mode: str = "rebasel
             det = make().fit(X[tr])
             train_scores = det.score(X[tr])
             thr = {q: float(np.quantile(train_scores, q)) for q in quantiles}
+            fitted = (max(fa, fit_window[0]), fb)  # window of the model in use, also when a later refit is skipped
         s = det.score(X[te])
         contrib = det.contributions(X[te])
         blk = pd.DataFrame({"time_h": t[te], "score": s, "event_id": labels[te],
-                            "fit_from_h": max(fa, fit_window[0]), "fit_to_h": fb,
+                            "fit_from_h": fitted[0], "fit_to_h": fitted[1],
                             "root_variable": np.array(getattr(proto, "root_names", FEATURES))[np.argmax(contrib, axis=1)]})
         for q in quantiles:
             blk[f"thr_{q}"] = thr[q]
@@ -468,7 +469,7 @@ def metrics_table(runs: dict, events: pd.DataFrame, q: float = 0.99) -> pd.DataF
 
 
 def sweep_table(runs: dict, events: pd.DataFrame, quantiles=QUANTILES) -> pd.DataFrame:
-    """Detection rate and false alarms for each threshold quantile (panel b)."""
+    """Detection rate and false alarms for each threshold quantile."""
     rows = []
     for (name, mode), run in runs.items():
         for q in quantiles:
@@ -512,7 +513,8 @@ def chance_detections(run: pd.DataFrame, events: pd.DataFrame, q: float = 0.99, 
 
     The window of each detectable unplanned event (its length capped at max_window_h) is moved to a random time of the
     test period where it holds rows and touches no event window; it counts as a hit when a false alarm falls inside.
-    Returns the mean number of hits, its 5 and 95 % quantiles over the draws and the share of draws with k or more."""
+    Returns the number of events, the mean number of hits, its 5 and 95 % quantiles over the draws, and
+    `p_at_least(k)`, a function that gives the share of draws with k hits or more."""
     alarm = _alarm(run, q)
     t, lab = run["time_h"].to_numpy(float), run["event_id"].to_numpy()
     ev = evaluate(run, events, q)["per_event"]
@@ -524,11 +526,15 @@ def chance_detections(run: pd.DataFrame, events: pd.DataFrame, q: float = 0.99, 
     hits = np.zeros((n_draws, len(lengths)), bool)
     for j, L in enumerate(lengths):
         a = np.empty(0)
-        while len(a) < n_draws:  # windows that hold at least one row and touch no event
+        for _ in range(100):  # windows that hold at least one row and touch no event
+            if len(a) >= n_draws:
+                break
             c = rng.uniform(t.min(), t.max() - L, 4 * n_draws)
             n_ev = np.searchsorted(event_t, c + L, "right") - np.searchsorted(event_t, c, "left")
             n_all = np.searchsorted(t, c + L, "right") - np.searchsorted(t, c, "left")
             a = np.r_[a, c[(n_ev == 0) & (n_all > 0)]]
+        if len(a) < n_draws:
+            raise ValueError(f"no stretch without an event is long enough for a window of {L:.0f} h")
         a = a[:n_draws]
         hits[:, j] = np.searchsorted(false_t, a + L, "right") > np.searchsorted(false_t, a, "left")
     n = hits.sum(1)

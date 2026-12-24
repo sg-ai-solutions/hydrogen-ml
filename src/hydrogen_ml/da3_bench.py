@@ -50,7 +50,7 @@ OC20_EXTRA = {
 }
 ELEMENTS = {**B.ELEMENTS, **OC20_EXTRA}
 CLASSES = ("intermetallic", "metalloid", "non-metal", "halide")
-FOCUS = ("Ni", "Co", "Fe", "Ru", "Pt")  # held-out elements of the DA1 discussion
+FOCUS = ("Ni", "Co", "Fe", "Ru", "Pt")  # held-out elements shown for DA1 too
 TARGETS = ("H", "N", "NH")
 
 _FORMULA = re.compile(r"([A-Z][a-z]?)(\d*)")

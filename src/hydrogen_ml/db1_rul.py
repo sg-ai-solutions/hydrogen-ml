@@ -17,7 +17,7 @@ trend (the linear-state EKF of Bressel et al. 2016), Gaussian process regression
 linear, exponential and logarithmic laws, quantile gradient boosting on lagged features.
 
 RUL is the time until the indicator reaches +X mV. The true end of life is the first time the
-trailing median of 5 points reaches X (causal, what an operator would see).
+centred median of 5 points reaches X (known afterwards, so that the date does not lag the data).
 """
 
 from __future__ import annotations
@@ -109,6 +109,7 @@ class Persistence:
             errs = self._past_errors(h)
             half = np.quantile(np.abs(errs), 2 * np.abs(QUANTILES - 0.5)) if len(errs) >= 5 else np.full(len(QUANTILES), np.nan)
             out[i] = self.lev + np.sign(QUANTILES - 0.5) * half
+            out[i, QUANTILES == 0.5] = self.lev  # the level needs no past errors, only the interval does
         return out
 
     def _past_errors(self, h):
@@ -465,7 +466,8 @@ def score(fc: pd.DataFrame, total_drift_mV: float | None = None) -> pd.DataFrame
     d = fc.dropna(subset=["target_mV", "q50"]).copy()
     d["err"] = d["q50"] - d["target_mV"]
     for lev, (lo, hi) in zip(LEVELS, (("q25", "q75"), ("q10", "q90"), ("q05", "q95"))):
-        d[f"in_{int(lev * 100)}"] = (d["target_mV"] >= d[lo]) & (d["target_mV"] <= d[hi])
+        inside = (d["target_mV"] >= d[lo]) & (d["target_mV"] <= d[hi])
+        d[f"in_{int(lev * 100)}"] = inside.where(d[lo].notna()).astype(float)  # no interval, no hit and no miss
     d["width_90"] = d["q95"] - d["q05"]
     g = d.groupby(["model", "horizon_h"])
     out = g.agg(n=("err", "size"), mae_mV=("err", lambda e: np.mean(np.abs(e))),
@@ -477,16 +479,20 @@ def score(fc: pd.DataFrame, total_drift_mV: float | None = None) -> pd.DataFrame
     return out
 
 
-def common_set(fc: pd.DataFrame) -> pd.DataFrame:
-    """Rows of the (origin, horizon) pairs where every model gave a forecast and the target is observed."""
+def common_set(fc: pd.DataFrame, without: tuple = ()) -> pd.DataFrame:
+    """Rows of the (origin, horizon) pairs where every model gave a forecast and the target is observed. A model that
+    needs a longer history than the others removes the early origins for all of them: name it in `without`."""
     d = fc.dropna(subset=["target_mV", "q50"])
+    d = d[~d["model"].isin(without)]
     n = d.groupby(["origin_h", "horizon_h"])["model"].nunique()
     keep = n[n == d["model"].nunique()].index
     return d.set_index(["origin_h", "horizon_h"]).loc[keep].reset_index()
 
 
 def bootstrap_mae(fc: pd.DataFrame, n_boot: int = 2000, seed: int = 0, level: float = 0.9) -> pd.DataFrame:
-    """Percentile interval of the MAE per model and horizon, resampling forecast origins."""
+    """Percentile interval of the MAE per model and horizon, resampling forecast origins. Origins closer than the
+    horizon share part of their targets, so these intervals are approximate: resampling blocks of origins changed
+    their width by a factor of 0.7 to 1.3 on DB1."""
     rng = np.random.default_rng(seed)
     d = fc.dropna(subset=["target_mV", "q50"])
     rows = []
@@ -495,6 +501,25 @@ def bootstrap_mae(fc: pd.DataFrame, n_boot: int = 2000, seed: int = 0, level: fl
         b = np.abs(e[rng.integers(0, len(e), (n_boot, len(e)))]).mean(axis=1)
         lo, hi = np.quantile(b, [(1 - level) / 2, (1 + level) / 2])
         rows.append({"model": m, "horizon_h": h, "mae_lo_mV": lo, "mae_hi_mV": hi})
+    return pd.DataFrame(rows)
+
+
+def paired_difference(fc: pd.DataFrame, reference: str = "persistence", n_boot: int = 2000, seed: int = 0,
+                      level: float = 0.9) -> pd.DataFrame:
+    """MAE of each model minus that of `reference` on the same origins, per horizon, with a percentile interval over
+    resampled origins (negative = better than the reference), and the number of origins where the model is closer."""
+    rng = np.random.default_rng(seed)
+    d = common_set(fc)
+    d = d.assign(e=(d["q50"] - d["target_mV"]).abs())
+    rows = []
+    for h, g in d.groupby("horizon_h"):
+        e = g.pivot(index="origin_h", columns="model", values="e")
+        i = rng.integers(0, len(e), (n_boot, len(e)))
+        for m in e.columns.drop(reference):
+            x = (e[m] - e[reference]).to_numpy()
+            lo, hi = np.quantile(x[i].mean(axis=1), [(1 - level) / 2, (1 + level) / 2])
+            rows.append({"horizon_h": h, "model": m, "n": len(e), "diff_mV": float(x.mean()), "lo_mV": float(lo),
+                         "hi_mV": float(hi), "n_better": int((x < 0).sum())})
     return pd.DataFrame(rows)
 
 
@@ -514,13 +539,15 @@ def fan(series: pd.DataFrame, model, t_origins, horizon_h: float = 2000.0, step_
 
 
 def coverage_curve(fc: pd.DataFrame, min_horizon_h: float = 0.0) -> pd.DataFrame:
-    """Observed coverage of the 50, 80 and 90 % intervals, pooled over horizons >= min_horizon_h."""
+    """Observed coverage of the 50, 80 and 90 % intervals, pooled over horizons >= min_horizon_h. Forecasts without
+    an interval (persistence with fewer than 5 past errors) are left out."""
     d = fc.dropna(subset=["target_mV", "q50"])
     d = d[d["horizon_h"] >= min_horizon_h]
     rows = []
     for lev, (lo, hi) in zip(LEVELS, (("q25", "q75"), ("q10", "q90"), ("q05", "q95"))):
-        inside = (d["target_mV"] >= d[lo]) & (d["target_mV"] <= d[hi])
-        for name, v in inside.groupby(d["model"]):
+        k = d[lo].notna() & d[hi].notna()
+        inside = ((d["target_mV"] >= d[lo]) & (d["target_mV"] <= d[hi]))[k]
+        for name, v in inside.groupby(d["model"][k]):
             rows.append({"model": name, "nominal": lev, "observed": float(v.mean()), "n": int(v.size)})
     return pd.DataFrame(rows)
 
@@ -528,12 +555,13 @@ def coverage_curve(fc: pd.DataFrame, min_horizon_h: float = 0.0) -> pd.DataFrame
 # --- remaining useful life ------------------------------------------------------------------------
 
 def threshold_crossings(t, y, threshold: float, k: int = 5) -> dict:
-    """Times where the trailing median of k points goes above / below the threshold (first up = true EoL)."""
+    """Times where the centred median of k points goes above / below the threshold (first up = true EoL). Centred,
+    because the date is set afterwards, not by an alarm: a trailing median would give it (k - 1) / 2 points late."""
     t = np.asarray(t, float)
-    med = pd.Series(np.asarray(y, float)).rolling(k, min_periods=k).median().to_numpy()
+    med = pd.Series(np.asarray(y, float)).rolling(k, center=True, min_periods=k).median().to_numpy()
     above = med >= threshold
     up = [float(t[i]) for i in range(1, len(t)) if above[i] and not above[i - 1]]
-    down = [float(t[i]) for i in range(1, len(t)) if not above[i] and above[i - 1]]
+    down = [float(t[i]) for i in range(1, len(t)) if not above[i] and above[i - 1] and np.isfinite(med[i])]
     return {"eol_h": up[0] if up else np.inf, "up_h": up, "down_h": down}
 
 
@@ -585,9 +613,11 @@ def rul_table(series: pd.DataFrame, models: list, thresholds=THRESHOLDS_MV, step
 
 
 def rul_summary(rul: pd.DataFrame) -> pd.DataFrame:
+    """Scores per model and threshold. A forecast that never reaches the threshold counts as an infinite error, so the
+    median error is infinite when that happens for half of the origins or more."""
     g = rul.groupby(["model", "threshold_mV"])
     return g.agg(n=("rel_error", "size"), alpha_lambda_acc=("within_alpha", "mean"),
-                 median_abs_rel_error=("rel_error", lambda e: float(np.median(np.abs(e[np.isfinite(e)]))) if np.isfinite(e).any() else np.inf),
+                 median_abs_rel_error=("rel_error", lambda e: float(np.median(np.abs(e)))),
                  share_late=("rel_error", lambda e: float(np.mean(e > 0))),
                  share_never=("pred_rul_h", lambda p: float(np.mean(~np.isfinite(p)))),
                  band_coverage=("in_band", "mean")).reset_index()

@@ -4,18 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-
-from .db1 import ANALYTICAL_WINDOWS, REGIME_CHANGE_H, TECHNIQUES  # noqa: E402
-from . import style  # noqa: E402
-from .paths import FIGURES  # noqa: E402
-
-DB1_FIGURES = FIGURES / "DB1"
+from . import style
+from .db1 import ANALYTICAL_WINDOWS, REGIME_CHANGE_H, TECHNIQUES
 
 
 def _marks(ax, events: pd.DataFrame | None):

@@ -8,7 +8,7 @@ uncertainty of tree ensembles and GPs: `tran_2020_methods`.
 
 1. Pool (`pool_from_table`): one row per surface with a label; a hit is E_N inside OPTIMUM_WINDOW of
    `hydrogen_ml.da1_bench` (bounds included, as `da1_bench.window_pr`). The pure metals are known at the start, are never
-   candidates and are not counted as calculations (my pick: the pure metals are the usual seed of a search, as in
+   candidates and are not counted as calculations (our pick: the pure metals are the usual seed of a search, as in
    `tran_2018_active`, and the composition models of `da1_bench` always train on them). Candidates = the alloys.
 2. Features: the composition features of `da1_bench.features` (from the surface name only).
 3. Search (`run_search`): the same random initial set of N_INIT alloys per start for every strategy, then batches of
@@ -17,11 +17,11 @@ uncertainty of tree ensembles and GPs: `tran_2020_methods`.
    - greedy: random forest (`da1_bench.RF_PARAMS`), the candidates whose predicted E_N is closest to the window
      centre;
    - RF + P(window): the same forest; P(inside the window) from a normal law with the mean and standard deviation of
-     the per-tree predictions (my pick);
+     the per-tree predictions (our pick);
    - GP + P(window): scikit-learn GaussianProcessRegressor, constant x Matern(nu = 2.5, one length scale) + white
      noise, normalised target, features standardised on the whole pool (allowed: features need no label), kernel
-     refitted by maximum likelihood every round (my pick); P(inside the window) from its predictive mean and sd.
-   Top BATCH by score, no diversity term (my pick); ties broken by a random order fixed per start.
+     refitted by maximum likelihood every round (our pick); P(inside the window) from its predictive mean and sd.
+   Top BATCH by score, no diversity term (our pick); ties broken by a random order fixed per start.
 4. Metrics (`curves`, `run_metrics`, `strategy_summary`): hits found vs calculations, calculations needed to find
    25 % and 50 % of the hits, enrichment over random at fixed budgets (hits / expected random hits), and the same for
    "cheap" hits (alloys without a platinum-group metal, Re, Au or Ag, `EXPENSIVE`). Random expectations are exact
@@ -48,14 +48,14 @@ from sklearn.preprocessing import StandardScaler
 
 from .da1_bench import FEATURES, OPTIMUM_WINDOW, RF_PARAMS
 
-N_INIT = 20  # alloys in the random initial set, the same for every strategy of one start (my pick)
-BATCH = 10  # alloys acquired per round (my pick)
-BUDGET = 300  # calculations per search, initial set included (my pick: about 18 % of the 1,700 DA1 alloys)
+N_INIT = 20  # alloys in the random initial set, the same for every strategy of one start (our pick)
+BATCH = 10  # alloys acquired per round (our pick)
+BUDGET = 300  # calculations per search, initial set included (our pick: about 18 % of the 1,700 DA1 alloys)
 N_STARTS = 20
 FRACTIONS = (0.25, 0.50)
 BUDGETS = (50, 100, 200, 300)
 
-# Elements that make an alloy "not cheap": the platinum-group metals, Re, Au and Ag (my pick).
+# Elements that make an alloy "not cheap": the platinum-group metals, Re, Au and Ag (our pick).
 EXPENSIVE = frozenset({"Ru", "Rh", "Pd", "Os", "Ir", "Pt", "Re", "Au", "Ag"})
 
 STRATEGIES = ("random", "greedy", "RF + P(window)", "GP + P(window)")
@@ -140,7 +140,7 @@ def gp_kernel():
 
 def gp_predict(Xtr, ytr, Xc, seed: int):
     """GP predictive mean and sd at Xc (inputs already standardised). Kernel refitted by maximum likelihood, one
-    optimiser start (my pick, runtime); convergence warnings at a bound are silenced."""
+    optimiser start (our pick, runtime); convergence warnings at a bound are silenced."""
     gp = GaussianProcessRegressor(gp_kernel(), normalize_y=True, n_restarts_optimizer=0, random_state=seed)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
@@ -187,7 +187,7 @@ def run_search(pool: Pool, strategy: str, start: int, n_init: int = N_INIT, batc
             # a full batch is drawn and cut to k, so a longer budget repeats the same first picks
             pick = rng.choice(cand, min(batch, len(cand)), replace=False)[:k]
         else:
-            mseed = int(1000 * start + r)
+            mseed = int(100_000 * seed + 1000 * start + r)
             if strategy == "GP + P(window)":
                 mu, sd, _ = gp_predict(Xs[tr], pool.y[tr], Xs[cand], mseed)
             else:

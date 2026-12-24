@@ -117,3 +117,15 @@ def test_neighbour_check_sees_drift():
     r = D.neighbour_check(X, T).iloc[0]
     assert r["next_rms_mV"] < 0.2 * r["random_rms_mV"]
     assert r["drift_first_to_last_mV"] > 0
+
+
+def test_raw_headers_read_the_instrument_and_the_date(tmp_path):
+    p = tmp_path / "raw.zip"
+    head = "EXPLAIN\r\nTAG\tX\r\nDATE\tLABEL\t9/2/2024\tDate\r\nTIME\tLABEL\t15:04:05\tTime\r\nPSTAT\tPSTAT\tREF-1\tPotentiostat\r\n"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("Raw/Normal/a_#1.DTA", head + "1\t2\t3\r\n" * 200)
+        z.writestr("Raw/Normal/._a_#1.DTA", "x")
+        z.writestr("Raw/readme.txt", "x")
+    h = D.raw_headers(p)
+    assert len(h) == 1
+    assert h.iloc[0].tolist() == ["Raw/Normal", "a_#1.DTA", "REF-1", "9/2/2024", "15:04:05"]

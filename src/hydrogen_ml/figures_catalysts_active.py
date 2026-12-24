@@ -36,7 +36,7 @@ def _panel(ax, cv: pd.DataFrame, col: str, K: int, N: int, strategies, budget: i
     drawn = {}
     q_all = band(cv[cv.n_calc <= budget], col)
     marks = np.arange(MARK_EVERY, budget + 1, MARK_EVERY)
-    # bars of the strategies side by side, a few calculations apart (my pick); no offset with fills
+    # bars of the strategies side by side, a few calculations apart (our pick); no offset with fills
     offsets = np.linspace(-6, 6, len(strategies)) if band_style == "bars" else np.zeros(len(strategies))
     if band_style == "fill":
         for s in strategies:

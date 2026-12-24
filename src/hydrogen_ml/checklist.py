@@ -1,15 +1,15 @@
-"""The model information sheet as code: one check per item of a leakage and reporting checklist.
+"""A leakage and reporting checklist as code: one check per item.
 
 Each function checks one item of the sheet on any dataset and returns a small dict
 
-    {"item": <sheet row>, "check": <function name>, "passed": bool, "number": float, "detail": str, ...}
+    {"item": <checklist row>, "check": <function name>, "passed": bool, "number": float, "detail": str, ...}
 
 so that a list of results becomes one table (`checklist_table`). The functions know nothing about catalysts: they take
 index arrays, label vectors, feature tables and model factories. A "fold" is anything with `train` and `test` index
 arrays (e.g. `hydrogen_ml.da1_bench.Fold`) or a `(train, test)` pair. A model factory returns an object with
 `fit(X, y)` and `predict(X)`; X may be a pandas DataFrame (rows taken with `iloc`) or a numpy array.
 
-Items (the nine rows of the sheet, after `kapoor_2023_leakage` and `artrith_2021_best`, plus the controls):
+Items (nine rows, after `kapoor_2023_leakage` and `artrith_2021_best`, plus the controls):
 
 | Item               | Function(s)                                           |
 |--------------------|-------------------------------------------------------|
@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable
 import numpy as np
 import pandas as pd
 
-# Item -> question of the model information sheet -> sources (bib keys).
+# Item -> question -> sources (bib keys).
 ITEMS = {
     "Test set": ("Is there a held-out test set never used for tuning or feature selection?",
                  ("kapoor_2023_leakage",)),
@@ -197,7 +197,7 @@ def duplicate_labels(X, y, folds=None, decimals: int = 9, tol_y: float = 0.01) -
     that share their inputs with another row (0 = pass). With folds: number = test rows whose input twin sits in that
     fold's training rows (0 = pass). Also reported: duplicate clusters and how many have labels within tol_y eV
     (near-identical label rows)."""
-    Xa = np.round(np.asarray(X, float), decimals)
+    Xa = np.round(np.asarray(X, float), decimals) + 0.0  # -0.0 becomes 0.0: same value, other bytes
     codes = pd.factorize(pd.Series([r.tobytes() for r in Xa]))[0]
     counts = np.bincount(codes)
     dup = counts[codes] > 1

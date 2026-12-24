@@ -99,6 +99,8 @@ def list_files(root: Path | None = None) -> pd.DataFrame:
         rows.append({"kind": "EIS", "stack": int(p.parts[-4][-1]), "cycles": _cycles_from_name(p.parts[-2]),
                      "ref": m.group(1), "j_A_cm2": float(f"{m.group(2)}.{m.group(3)}"),
                      "file": p.relative_to(root).as_posix(), "bytes": p.stat().st_size})
+    if not rows:
+        raise FileNotFoundError(f"no DB3 file under {root}")
     return pd.DataFrame(rows)
 
 

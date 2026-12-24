@@ -40,14 +40,14 @@ DFT_EXPERIMENT_GAP = [
      "value": 17.7, "unit": "kJ/mol", "where": "Table 4a, p. 13"},
     {"source": "wellendorff_2015_benchmark", "functional": "PBE", "what": "chemisorption, weighted MAE",
      "value": 23.1, "unit": "kJ/mol", "where": "Table 4a, p. 13"},
-    {"source": "araujo_2022_adsorption", "functional": "BEEF-vdW", "what": "CE39, 38 reactions, MAE",
+    {"source": "araujo_2022_adsorption", "functional": "BEEF-vdW", "what": "CE39, chemisorption, MAE",
+     "value": 4.4, "unit": "kcal/mol", "where": "Table 1, p. 4"},
+    {"source": "araujo_2022_adsorption", "functional": "RPBE", "what": "CE39, chemisorption, MAE",
      "value": 5.3, "unit": "kcal/mol", "where": "Table 1, p. 4"},
-    {"source": "araujo_2022_adsorption", "functional": "RPBE", "what": "CE39, 38 reactions, MAE",
-     "value": 8.2, "unit": "kcal/mol", "where": "Table 1, p. 4"},
-    {"source": "araujo_2022_adsorption", "functional": "PBE", "what": "CE39, 38 reactions, MAE",
-     "value": 9.4, "unit": "kcal/mol", "where": "Table 1, p. 4"},
-    {"source": "araujo_2022_adsorption", "functional": "PBE+D3", "what": "CE39, 38 reactions, MAE",
-     "value": 11.1, "unit": "kcal/mol", "where": "Table 1, p. 4"},
+    {"source": "araujo_2022_adsorption", "functional": "PBE", "what": "CE39, chemisorption, MAE",
+     "value": 9.0, "unit": "kcal/mol", "where": "Table 1, p. 4"},
+    {"source": "araujo_2022_adsorption", "functional": "PBE+D3", "what": "CE39, chemisorption, MAE",
+     "value": 13.9, "unit": "kcal/mol", "where": "Table 1, p. 4"},
 ]
 
 

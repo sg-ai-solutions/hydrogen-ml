@@ -108,6 +108,7 @@ def test_style_uses_one_font(tmp_path):
     style.panel_label(ax, "a")
     paths = style.save(fig, "t", folder=tmp_path)
     assert all(p.exists() for p in paths)
+    assert len(style.used_fonts(fig)) == 1
     plt.close(fig)
 
 
@@ -189,3 +190,16 @@ def test_loss_breakdown_takes_the_median_of_the_right_curves():
     assert b["n_curves"].tolist() == [5, 5]
     assert b["kinetic_mV"].tolist() == pytest.approx([360.5, 361.5])
     assert (b["ohmic_mV"] == 350.0).all()
+
+
+def test_curve_indicators_give_the_resistance_per_area():
+    j = np.array([0.01, 0.02, 0.05, 0.1, 1.0, 2.0, 3.0])
+    keys = {"loop": 1, "technique": 3, "cycle": 2}
+    hfr = 0.030  # Ohm for the whole cell, 4 cm2
+    v = 1.45 + 0.05 * np.log10(j / 0.01) + hfr * db1.CELL_AREA_CM2 * j
+    pol = pd.DataFrame({**keys, "j_set": j, "voltage_V": v, "temp_C": 80.0})
+    geis = pd.DataFrame({**keys, "j_set": j[:-1], "hfr_ohm": hfr})  # none at 3 A/cm2: the median of the curve is used
+    out = dh.curve_indicators(pol, geis, pd.DataFrame([{**keys, "time_h": 5.0}])).iloc[0]
+    assert out["HFR_1_mohm_cm2"] == pytest.approx(120.0) and out["HFR_3_mohm_cm2"] == pytest.approx(120.0)
+    assert out["tafel_mV_dec"] == pytest.approx(50.0) and out["eta_rest_3_mV"] == pytest.approx(0.0, abs=1e-6)
+    assert out["eta_ohm_3_mV"] == pytest.approx(360.0)

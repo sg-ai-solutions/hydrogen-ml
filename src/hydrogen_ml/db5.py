@@ -22,6 +22,7 @@ import hashlib
 import io
 import re
 import zipfile
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,7 @@ RATE_HZ = 10_000
 BLOCK = 10  # samples averaged into one: 10 kHz -> 1 kHz
 SEEDS = tuple(range(10))
 TEST_SHARE = 0.2
+RAW_TAGS = {"PSTAT": "instrument", "DATE": "date", "TIME": "time"}  # header tags of the raw Gamry files
 
 
 # --- reading ------------------------------------------------------------------------------------------------
@@ -69,6 +71,25 @@ def list_files(zip_path: Path | None = None) -> pd.DataFrame:
                 rows.append({"file": i.filename, "mea": got[0], "state": got[1], "bytes": i.file_size})
     d = pd.DataFrame(rows, columns=["file", "mea", "state", "bytes"])
     return d.sort_values(["mea", "state"], key=lambda c: c.map(STATES.index) if c.name == "state" else c).reset_index(drop=True)
+
+
+def raw_headers(zip_path: Path | None = None, lines: int = 80) -> pd.DataFrame:
+    """One row per raw recording (.DTA files of the Gamry potentiostat), from the first lines of each file only: folder,
+    file, instrument (name that the instrument wrote, with its serial number), date and time of the recording."""
+    rows = []
+    with zipfile.ZipFile(zip_path or DB5_DIR / DATA_ZIP) as z:
+        for name in z.namelist():
+            base = name.rsplit("/", 1)[-1]
+            if not base.lower().endswith(".dta") or base.startswith("._"):
+                continue
+            row = {"folder": name.rsplit("/", 1)[0], "file": base}
+            with z.open(name) as raw:
+                for line in islice(io.TextIOWrapper(raw, encoding="latin-1"), lines):
+                    tag, *rest = line.rstrip("\r\n").split("\t")
+                    if tag in RAW_TAGS and len(rest) > 1:
+                        row[RAW_TAGS[tag]] = rest[1].strip()
+            rows.append(row)
+    return pd.DataFrame(rows, columns=["folder", "file", *RAW_TAGS.values()])
 
 
 def block_mean(v: np.ndarray, block: int = BLOCK) -> np.ndarray:
