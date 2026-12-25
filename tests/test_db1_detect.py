@@ -157,3 +157,22 @@ def test_a_skipped_refit_keeps_the_window_of_the_model_in_use():
     run = D.run_detector(d, lab, lambda: D.ResidualZ("residual"), "rebaselined")
     second = run[(run["time_h"] >= 3300) & (run["time_h"] < 4300)]
     assert (second["fit_to_h"] == 2300.0).all()
+
+
+def test_evaluate_counts_episodes_delays_and_false_alarms():
+    # one row per hour; an unplanned event with three alarm episodes, one with a single alarm, planned work with
+    # one alarm, and two false alarms outside every window
+    t = np.arange(0.0, 1001.0)
+    ev = pd.DataFrame({"event_id": [0, 1, 2], "type": ["power", "power", "bench"], "unplanned": [True, True, False],
+                       "time_h": [100.0, 300.0, 500.0], "win_a": [100.0, 300.0, 500.0],
+                       "win_b": [150.0, 350.0, 600.0]})
+    lab = np.full(len(t), -1)
+    for i, e in ev.iterrows():
+        lab[(t >= e["win_a"]) & (t <= e["win_b"])] = i
+    score = np.isin(t, [102.0, 103.0, 120.0, 140.0, 306.0, 550.0, 700.0, 900.0]).astype(float)
+    r = D.evaluate(pd.DataFrame({"time_h": t, "event_id": lab, "score": score, "thr_0.99": 0.5}), ev, 0.99)
+    assert r["detection_rate"] == 1.0
+    assert (r["true_episodes"], r["planned_episodes"], r["false_episodes"]) == (4, 1, 2)
+    assert r["false_episode_share"] == pytest.approx(2 / 6)  # 2 / 4 if the two detected events were counted instead
+    assert r["false_alarms_per_1000h"] == pytest.approx(1000 * 2 / 800)  # 1,000 h less windows of 50, 50 and 100 h
+    assert r["median_delay_h"] == pytest.approx(4.0)  # delays of 2 and 6 h

@@ -134,7 +134,10 @@ def clean(df: pd.DataFrame, clean_after_h: float = CLEAN_AFTER_H) -> tuple[pd.Da
 
 def trigger_points(time_h: np.ndarray, voltage: np.ndarray, j: np.ndarray, level: float) -> tuple[np.ndarray, np.ndarray]:
     """Times where j crosses level (linear interpolation between samples) and the voltage interpolated there.
-    A crossing between two samples more than ten sampling steps apart is left out: nothing was recorded there."""
+    A crossing between two samples more than ten sampling steps apart is left out: nothing was recorded there.
+
+    Adapted from DynEx.py (Martin Florian Seidler, Forschungszentrum Jülich; in the deposit cited above, CC BY).
+    Changed: written for arrays, and crossings inside a recording gap are left out."""
     t, v, j = (np.asarray(a, float) for a in (time_h, voltage, j))
     k = np.where(np.diff(np.signbit(j - level)))[0]
     k = k[t[k + 1] - t[k] <= 10 * np.median(np.diff(t))]

@@ -21,7 +21,8 @@ used to tune them, so every event type is "new" to them):
 4. data-gap check (not a cell signal): time since the previous hold divided by its usual value (within a stress
    phase or between two loops). It sees outages, not cell faults.
 Modes: frozen (fitted once on the first healthy block, 150-2,300 h) or re-baselined (refitted every 1,000 h
-on the previous 1,000 h outside event windows). Splits are contiguous in time, never random rows.
+on the previous 1,000 h outside event windows). Splits are contiguous in time, never random rows. The re-baselined
+mode uses the documented event list to clean its training rows: a plant would need such a log while it runs.
 """
 
 from __future__ import annotations
@@ -324,7 +325,12 @@ def episodes(times, gap_h: float = EPISODE_GAP_H) -> np.ndarray:
 
 
 def evaluate(run: pd.DataFrame, events: pd.DataFrame, q: float) -> dict:
-    """Detection per event, false alarms per 1,000 h of normal operation, delays, per-type recall."""
+    """Detection per event, false alarms per 1,000 h of normal operation, delays, per-type recall.
+
+    Alarm episodes are counted by where their alarms lie: in the windows of unplanned events (true), in the windows
+    of planned work, or outside every window (false). One event can raise several episodes, so the number of true
+    episodes is not the number of detected events; `false_episode_share` = false / (false + true), planned work left
+    out."""
     alarm = _alarm(run, q)
     t = run["time_h"].to_numpy()
     lab = run["event_id"].to_numpy()
@@ -354,6 +360,9 @@ def evaluate(run: pd.DataFrame, events: pd.DataFrame, q: float) -> dict:
         covered += cur_b - cur_a
     normal_h = (t1 - t0) - covered
     fa = episodes(t[alarm & (lab < 0)])
+    unplanned = np.isin(lab, events.loc[events["unplanned"], "event_id"])
+    n_true = len(episodes(t[alarm & unplanned]))
+    n_planned = len(episodes(t[alarm & (lab >= 0) & ~unplanned]))
     u = pe[pe["unplanned"] & pe["detectable"]]
     per_type = u.groupby("type")["detected"].mean()
     return {"q": q, "n_unplanned_detectable": int(len(u)), "detection_rate": float(u["detected"].mean()) if len(u) else np.nan,
@@ -363,6 +372,8 @@ def evaluate(run: pd.DataFrame, events: pd.DataFrame, q: float) -> dict:
             "per_type_recall": per_type.round(3).to_dict(),
             "planned_detected": int(pe.loc[~pe["unplanned"] & pe["detectable"], "detected"].sum()),
             "planned_detectable": int((~pe["unplanned"] & pe["detectable"]).sum()),
+            "false_episodes": len(fa), "true_episodes": n_true, "planned_episodes": n_planned,
+            "false_episode_share": len(fa) / (len(fa) + n_true) if len(fa) + n_true else np.nan,
             "per_event": pe, "false_alarm_times": fa}
 
 

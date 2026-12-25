@@ -10,10 +10,10 @@ never pooled.
    weighted mean, minimum and spread of the six elemental properties of `hydrogen_ml.da1_bench` (Z, group, period, Pauling
    electronegativity, free-atom d electrons, valence electrons), minority fraction, number of elements, OC20 material
    class (one-hot), and two facet numbers (largest |Miller index|, sum of |Miller indices|) plus the top/bottom flag
-   (our pick: OC20 has many facets per bulk, DA1 only fcc(111)).
-   Elements: the 37 metals of DA1 (`da1_bench.ELEMENTS`, CRC values) and the 19 other elements of the OC20 bulks
-   (`OC20_EXTRA`). Their Pauling values are the CRC Handbook values; the same 19 values (and Z, group, period) are in
-   the element database of mendeleev 1.4.0 (`en_pauling`); d electrons from the ground-state
+   (our pick: OC20 has many facets per bulk, DA1 one close-packed facet per alloy).
+   Elements: the 37 metals of DA1 (`da1_bench.ELEMENTS`, sources there) and the 19 other elements of the OC20 bulks
+   (`OC20_EXTRA`). The Pauling values of these 19 are the CRC Handbook values; they (and Z, group, period) are also
+   in the element database of mendeleev 1.4.0 (`en_pauling`); d electrons from the ground-state
    configurations of that database (3d10 for Ge, As, Se; 4d10 for Sb, Te; none for the others).
 2. Model ladder (`model_ladder`): the DA1 ladder (`da1_bench`), with the composition interpolation written for any
    formula (`CompositionInterpolation`: x-weighted pure-element labels from the one-element bulks in training).
@@ -117,7 +117,6 @@ def features(rows: pd.DataFrame) -> pd.DataFrame:
 
 
 FEATURES = list(slab_features("Pt", "intermetallic", "(1,1,1)", True))
-CLUSTER_FEATURES = [c for c in FEATURES if not c.startswith(("is_", "miller")) and c not in ("x_minority", "n_el")]
 
 
 def target_table(lowest: dict, ads: str, column: str = "E_min") -> pd.DataFrame:

@@ -134,7 +134,7 @@ def trend_residuals(d: pd.DataFrame, cols=CURVE_FEATURES, window_h: float = TREN
 RESIDUALS = {"median": trailing_residuals, "trend": trend_residuals}
 
 
-def db1_curve_labels(db1: pd.DataFrame) -> np.ndarray:
+def db1_curve_labels(db1: pd.DataFrame) -> tuple[np.ndarray, pd.DataFrame]:
     """Event id per DB1 curve (-1 = normal), with the `db1_detect` event windows."""
     ev = add_windows(typed_events(events_table()), db1["time_h"].to_numpy(float))
     return label_rows(db1["time_h"].to_numpy(float), ev), ev

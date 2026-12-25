@@ -158,6 +158,8 @@ def pc_table(root: Path | None = None, js=(0.1, 0.5, 1.0, 1.5)) -> pd.DataFrame:
                 v, h = pc_at(df, col, j)
                 rows.append({"stack": st, "cycles": cyc, "hours": float(cycles_to_hours(cyc)), "column": col,
                              "j_A_cm2": j, "V_mV": v, "hysteresis_mV": h})
+    if not rows:
+        raise FileNotFoundError(f"no DB3 polarisation curve under {root}")
     return pd.DataFrame(rows).sort_values(["stack", "column", "j_A_cm2", "cycles"]).reset_index(drop=True)
 
 

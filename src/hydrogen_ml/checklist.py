@@ -9,7 +9,7 @@ index arrays, label vectors, feature tables and model factories. A "fold" is any
 arrays (e.g. `hydrogen_ml.da1_bench.Fold`) or a `(train, test)` pair. A model factory returns an object with
 `fit(X, y)` and `predict(X)`; X may be a pandas DataFrame (rows taken with `iloc`) or a numpy array.
 
-Items (nine rows, after `kapoor_2023_leakage` and `artrith_2021_best`, plus the controls):
+Items (ten rows, after `kapoor_2023_leakage` and `artrith_2021_best`, plus the controls):
 
 | Item               | Function(s)                                           |
 |--------------------|-------------------------------------------------------|
@@ -148,11 +148,12 @@ def row_local_features(feature_fn: Callable, items, n_check: int = 50, atol: flo
 def feature_selection_inside_folds(make_selector: Callable | None, X, y, folds, used) -> dict:
     """The feature set used in each fold must be the one a selector fitted on that fold's training rows picks.
     `used`: one boolean mask (or index list) per fold, or a single fixed list for all folds. With make_selector None
-    the feature list was fixed before any label was seen: pass. number = folds whose features differ (0 = pass)."""
+    the feature list was fixed before any label was seen: this is the user's declaration, reported as such, not a
+    check. number = folds whose features differ (0 = pass)."""
     pairs = _pairs(folds)
     if make_selector is None:
         return _result("Feature selection", "feature_selection_inside_folds", True, 0,
-                       "fixed feature list, chosen before any fit (no data-driven selection)")
+                       "declared, not checked: fixed feature list, chosen before any fit (no data-driven selection)")
     n_col = np.asarray(_take(X, pairs[0][0])).shape[1]
     used = [used] * len(pairs) if np.ndim(used[0]) == 0 else list(used)
 

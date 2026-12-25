@@ -47,6 +47,7 @@ from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
 from sklearn.preprocessing import StandardScaler
 
 from .da1_bench import FEATURES, OPTIMUM_WINDOW, RF_PARAMS
+from .da1_labels import PRECIOUS
 
 N_INIT = 20  # alloys in the random initial set, the same for every strategy of one start (our pick)
 BATCH = 10  # alloys acquired per round (our pick)
@@ -56,7 +57,7 @@ FRACTIONS = (0.25, 0.50)
 BUDGETS = (50, 100, 200, 300)
 
 # Elements that make an alloy "not cheap": the platinum-group metals, Re, Au and Ag (our pick).
-EXPENSIVE = frozenset({"Ru", "Rh", "Pd", "Os", "Ir", "Pt", "Re", "Au", "Ag"})
+EXPENSIVE = frozenset(PRECIOUS)
 
 STRATEGIES = ("random", "greedy", "RF + P(window)", "GP + P(window)")
 SIGMA_FLOOR = 1e-6  # eV, keeps P(window) defined when every tree agrees

@@ -186,3 +186,13 @@ def test_relative_to_mean_and_ratio_by_seed():
     assert r.loc[("hard", "tree"), "ratio_vs_mean"] == pytest.approx(0.25 / 0.3)
     s = B.ratio_by_seed(fm, "hard").set_index("model")
     assert s.loc["tree", "min"] == pytest.approx(1.0) and s.loc["tree", "max"] == pytest.approx(3.0) and s.loc["tree", "size"] == 2
+
+
+def test_ratio_bootstrap_resamples_groups_not_rows():
+    # every row of one group has the same errors: the interval must not shrink when the rows are repeated
+    rng = np.random.default_rng(0)
+    a, b = 1 + rng.random(20), 1 + rng.random(20)
+    one = B.ratio_bootstrap(a, b, np.arange(20), n_boot=2000)
+    many = B.ratio_bootstrap(np.repeat(a, 50), np.repeat(b, 50), np.repeat(np.arange(20), 50), n_boot=2000)
+    assert many["ratio"] == pytest.approx(one["ratio"])
+    assert many["hi"] - many["lo"] == pytest.approx(one["hi"] - one["lo"])

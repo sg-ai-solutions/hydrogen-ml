@@ -203,3 +203,22 @@ def test_curve_indicators_give_the_resistance_per_area():
     assert out["HFR_1_mohm_cm2"] == pytest.approx(120.0) and out["HFR_3_mohm_cm2"] == pytest.approx(120.0)
     assert out["tafel_mV_dec"] == pytest.approx(50.0) and out["eta_rest_3_mV"] == pytest.approx(0.0, abs=1e-6)
     assert out["eta_ohm_3_mV"] == pytest.approx(360.0)
+
+
+def test_temperature_corrected_moves_to_the_reference_temperature():
+    # the voltage falls by 1 mV/K: a point taken 2 K above the reference reads 2 mV too low
+    y = dh.temperature_corrected([1.900, 1.898], [80.0, 82.0], slope=-0.001, t_ref=80.0)
+    assert y == pytest.approx([1.900, 1.900])
+    assert dh.temperature_corrected([1.9], [82.0], slope=np.nan, t_ref=80.0) == pytest.approx([1.9])
+
+
+def test_clean_holds_leaves_out_recovery_temperature_and_duration():
+    n = 200
+    hold = pd.DataFrame({"time_h": 200.0 + np.arange(n), "temp_C": 80.0, "hold_min": 60.0, "n_points": 100})
+    hold.loc[100, "temp_C"] = 60.0  # heater failure
+    hold.loc[120, "hold_min"] = 20.0  # hold cut short
+    hold.loc[140, "n_points"] = 50  # half of the points missing
+    intr = pd.DataFrame({"start_h": [250.0], "end_h": [252.0]})
+    h = dh.clean_holds(hold, intr, recovery_h=8.0)
+    out = set(h.loc[~h["use"], "time_h"] - 200.0)
+    assert out - {0.0, 1.0, 2.0, 3.0} == {float(k) for k in range(50, 61)} | {100.0, 120.0, 140.0}

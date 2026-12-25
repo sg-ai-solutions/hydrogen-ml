@@ -196,3 +196,8 @@ def test_rul_summary_counts_a_threshold_never_reached_as_an_infinite_error():
     s = R.rul_summary(rul).iloc[0]
     assert s["n"] == 3 and s["median_abs_rel_error"] == np.inf
     assert s["share_never"] == pytest.approx(2 / 3) and s["alpha_lambda_acc"] == pytest.approx(1 / 3)
+
+
+def test_level_is_the_mean_of_the_last_points():
+    assert R.level([0.0, 0.0, 0.0, 1.0, 2.0, 3.0], k=3) == pytest.approx(2.0)
+    assert R.level([5.0], k=3) == pytest.approx(5.0)

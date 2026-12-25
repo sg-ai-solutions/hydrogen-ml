@@ -182,3 +182,8 @@ def test_area_from_paper_ratio():
 def test_list_files_says_when_the_folder_is_empty(tmp_path):
     with pytest.raises(FileNotFoundError):
         db3.list_files(tmp_path)
+
+
+def test_pc_table_says_when_the_folder_is_empty(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        db3.pc_table(tmp_path)

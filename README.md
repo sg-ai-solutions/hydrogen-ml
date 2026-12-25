@@ -46,6 +46,17 @@ print(db3.pc_table().head())
 Each module opens with a docstring that says what it reads, what it computes and which paper it follows. A good order:
 `da1`, `da1_labels`, `da1_bench` (catalysts) and `db1`, `db1_health`, `db1_detect`, `db1_rul`, `transfer` (monitoring).
 
+Two scripts go from a raw file to printed results:
+
+- `examples/detection.py`: cleaning of DB1, detector on residuals and data gaps, events found and false alarms.
+- `examples/labels_and_benchmark.py`: checked adsorption labels from DA1, then a random split against a split by
+  element pair.
+
+```
+uv run python examples/detection.py
+uv run python examples/labels_and_benchmark.py --target N --seeds 10
+```
+
 Figures use Times New Roman; pass `strict=False` to a figure function to draw with another serif font.
 
 ## Datasets
@@ -65,8 +76,14 @@ these paths. Leave the `.gz`, `.tar` and `.zip` files packed, except where the l
   `PEM_dyn_wind_data.csv`, `PEM_recorded_data.csv` and `AWE_recorded_curves.csv`
 - DB7: `DB7-luh-ast-1402h/PEMWE_single_cell_AST_1402h.csv`
 
-Processed tables are written to `data/processed/` and figures to `figures/`. If you do not work in a clone of this
-repository, set the environment variable `HYDROGEN_ML_ROOT` to the folder that holds `data/`.
+The functions return tables. Only `db1.load_db1` and `db7.load_db7` write to `data/processed/`: they keep a faster copy of
+their file there. Other tables that a docstring names in that folder are results that you save yourself; the script
+`examples/labels_and_benchmark.py` writes the label table of DA1. `style.save` writes figures to `figures/`. If you do not
+work in a clone of this repository, set the environment variable `HYDROGEN_ML_ROOT` to the folder that holds `data/`.
+
+Three of the files have a published checksum: DA1 MD5 `8a208683009546b4d0f9821113ab1cc6`, DB4 MD5
+`4e61ce711970548e3452be691915f11d`, DB5 SHA-256 `1411849e6e7dc7841e6b537eb0f80faaea694f6ff9510212dee304ef8d77ed18`. To
+check a download, compare with `da1.md5(path)`, `db4.md5(path)` or `db5.sha256(path)`.
 
 | Id  | Content | Source (DOI) | Licence | Folder under `data/raw/` |
 |-----|---------|--------------|---------|--------------------------|
@@ -89,4 +106,6 @@ of the title.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The datasets keep their own licences.
+MIT, see [LICENSE](LICENSE). The datasets keep their own licences. `trigger_points` in `src/hydrogen_ml/db6.py` is adapted
+from `DynEx.py` by Martin Florian Seidler, Forschungszentrum Jülich, which is part of the DB6 deposit (CC BY,
+10.26165/JUELICH-DATA/PYGQTO); the changes are named in its docstring.

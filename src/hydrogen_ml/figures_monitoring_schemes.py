@@ -29,7 +29,7 @@ MECHANISM_GROUPS = [
         ("Ti PTL passivation", ["O", "main", "", "main", "", ""], "HFR trend, corrected\nfor temperature"),
         ("Cation contamination\n(reversible by acid wash)", ["O, K", "also", "main", "main", "main", ""],
          "water-quality alarm,\nchange point on EIS"),
-        ("Membrane thinning,\nchemical attack", ["", "", "", "", "main", ""], "threshold on fluoride\nor H$_2$ in O$_2$"),
+        ("Membrane thinning,\nchemical attack", ["O", "also", "", "also", "main", ""], "threshold on fluoride\nor H$_2$ in O$_2$"),
     ]),
     ("Alkaline electrolysers", [
         ("Ni electrode oxidation by\nreverse current at shut-down", ["K", "", "main", "main", "also", ""],
